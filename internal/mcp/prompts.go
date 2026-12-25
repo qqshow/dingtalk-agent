@@ -66,6 +66,15 @@ const WeeklyInstructions = `请生成 {{from}} 至 {{to}} 的钉钉工作周报�
 4. 调用 dingtalk_calendar(from="{{from}}", to="{{to}}") 查看本周会议；再查下周日程作为“下周安排”。
 5. 输出周报：本周概览（数据、会议数与时长）、各项目进展与风险、重要会议及结论、完成的事项、仍待处理/待跟踪的事项、下周安排与需要关注的重点。`
 
+const MonthlyInstructions = `请生成 {{from}} 至 {{to}} 的钉钉工作月报：
+
+1. 调用 dingtalk_daily_report(from="{{from}}", to="{{to}}") 获取本月统计。
+2. 对区间内的每一周调用 dingtalk_get_summary(from=周一, to=周日) 读取已保存的周报；没有周报的周，用 dingtalk_get_summary(date=...) 读取当周每天的日报。
+3. 调用 dingtalk_list_todos(status="all") 查看本月新增/完成/仍未完成的事项。
+4. 调用 dingtalk_calendar(from="{{from}}", to="{{to}}") 查看本月会议；再查下个月的日程作为“下月计划”。
+5. 输出月报：本月概览（数据、会议数与时长）、重点工作与成果、问题与风险、重要会议及结论、仍待处理/待跟踪的事项、下月计划。
+6. 调用 dingtalk_save_summary(from="{{from}}", to="{{to}}", summary=月报全文, focus=[下月重点关注事项，每项一句话])。`
+
 func buildPrompts() []Prompt {
 	return []Prompt{
 		{
@@ -82,6 +91,15 @@ func buildPrompts() []Prompt {
 				{Name: "to", Description: "结束日期 YYYY-MM-DD，默认 today"},
 			},
 			Template: WeeklyInstructions,
+		},
+		{
+			Name: "monthly_summary", Title: "钉钉月报",
+			Description: "汇总一个月的周报、日报与待办生成月报",
+			Arguments: []PromptArg{
+				{Name: "from", Description: "开始日期 YYYY-MM-DD（通常是月初）", Required: true},
+				{Name: "to", Description: "结束日期 YYYY-MM-DD（通常是月末）", Required: true},
+			},
+			Template: MonthlyInstructions,
 		},
 	}
 }

@@ -2,6 +2,7 @@ package ai
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/qqshow/dingtalk-agent/internal/agentdb"
@@ -82,6 +83,30 @@ const DefaultWeeklyFormat = `周报（summary）使用中文 Markdown，包含�
 
 const weeklyRules = `某天没有日报时，只根据统计数字和事项变化概括，不要编造细节。`
 
+const monthlyProtocol = `你是用户的工作助理。用户会给你他一个月的钉钉工作统计、这个月的周报（缺周报的周给出当周日报）、事项变化和下月日程。请写一份月报。
+
+只输出一个 JSON 对象，不要输出任何其他文字，格式如下：
+{
+  "summary": "月报全文（Markdown）",
+  "focus": ["下个月需要重点关注的事项，每项一句话，按重要程度排序"]
+}`
+
+// DefaultMonthlyFormat is how the monthly report is written unless the user set their own.
+const DefaultMonthlyFormat = `月报（summary）使用中文 Markdown，包含以下小节（没有内容的小节写“无”）：
+## 本月概览
+消息量、互动人数、参与的群/项目数、会议数和会议时长。直接使用统计数字，不要自己数。
+## 重点工作与成果
+按项目归纳本月完成的主要工作、取得的成果和关键决定，每个项目 2-4 句。
+## 问题与风险
+本月出现的问题、仍未解决的风险，以及需要协调或决策的事。
+## 重要会议与结论
+## 待处理与待跟踪
+仍未完成的事项，标出已逾期或临近截止的。
+## 下月计划
+结合下月日程和未完成事项，给出下个月的工作重点和需要提前准备的事。`
+
+const monthlyRules = `某周既没有周报也没有日报时，只根据统计数字和事项变化概括，不要编造细节。`
+
 // formatSection wraps the report-writing instructions. A custom format may
 // ask for anything, but the answer must still be the JSON object above.
 func formatSection(kind, custom, def string) string {
@@ -94,6 +119,10 @@ func formatSection(kind, custom, def string) string {
 
 func dailySystem(custom string) string {
 	return dailyProtocol + "\n\n" + formatSection("日报", custom, DefaultDailyFormat) + "\n\n" + dailyRules
+}
+
+func monthlySystem(custom string) string {
+	return monthlyProtocol + "\n\n" + formatSection("月报", custom, DefaultMonthlyFormat) + "\n\n" + monthlyRules
 }
 
 func weeklySystem(custom string) string {
@@ -241,4 +270,183 @@ func weeklyUserPrompt(w weeklyInput) string {
 		fmt.Fprintf(&b, "- %s %s\n", when, e.Subject)
 	}
 	return b.String()
+}
+
+// monthlyWeek is one week of the month: its weekly report, or the daily
+// reports of the days that fall in the month when there is none.
+type monthlyWeek struct {
+	Label  string           // "2026-12-01 ~ 2026-12-07"
+	Weekly *agentdb.Summary // nil when the week has no weekly report
+	Days   []string
+	Daily  map[string]*agentdb.Summary
+}
+
+// monthlyInput is everything the monthly report is built from; no raw chat.
+type monthlyInput struct {
+	From, To  string
+	Report    *analysis.Report
+	Weeks     []monthlyWeek
+	Todos     []agentdb.Todo
+	NextMonth []store.Event
+	NextLabel string
+	MaxChars  int // budget for the weekly/daily report texts
+}
+
+// clip shortens s to n runes, keeping line breaks (Markdown).
+func clip(s string, n int) string {
+	s = strings.TrimSpace(s)
+	if r := []rune(s); len(r) > n {
+		return strings.TrimSpace(string(r[:n])) + "…（已截断）"
+	}
+	return s
+}
+
+func monthlyUserPrompt(m monthlyInput) string {
+	var b strings.Builder
+	r := m.Report
+	fmt.Fprintf(&b, "月报区间：%s 至 %s\n\n## 本月统计\n", m.From, m.To)
+	t := r.Totals
+	fmt.Fprintf(&b, "- 消息 %d 条（我发送 %d / 收到 %d），活跃会话 %d 个（单聊 %d、群 %d）\n",
+		t.Messages, t.SentByMe, t.Received, t.ActiveConversations, t.ActiveSingleChats, t.ActiveGroups)
+	fmt.Fprintf(&b, "- 互动 %d 人，参与群 %d 个，参与项目 %d 个\n", r.People.Count, r.Groups.InvolvedCount, r.Projects.InvolvedCount)
+	if r.Calendar.Available {
+		fmt.Fprintf(&b, "- 会议 %d 个，共 %d 分钟\n", r.Calendar.MeetingCount, r.Calendar.MeetingMinutes)
+	}
+	var projects []string
+	for _, g := range r.Projects.List {
+		if g.Involved {
+			projects = append(projects, fmt.Sprintf("%s（%d 条，我 %d 条）", g.Title, g.Messages, g.MyMessages))
+		}
+	}
+	if len(projects) > 0 {
+		fmt.Fprintf(&b, "- 参与的项目群：%s\n", strings.Join(projects, "、"))
+	}
+	if r.Calendar.Available && len(r.Calendar.Meetings) > 0 {
+		b.WriteString("\n## 本月会议\n")
+		for i, e := range r.Calendar.Meetings {
+			if i == 80 {
+				fmt.Fprintf(&b, "- ……另有 %d 个会议\n", len(r.Calendar.Meetings)-i)
+				break
+			}
+			fmt.Fprintf(&b, "- %s %s（%d 分钟）\n", e.StartStr, e.Subject, e.Minutes)
+		}
+	}
+
+	// A month of reports can be long: share the budget evenly when needed.
+	var texts int
+	pieces := 0
+	for _, w := range m.Weeks {
+		if w.Weekly != nil {
+			texts += len([]rune(w.Weekly.Summary))
+			pieces++
+			continue
+		}
+		for _, d := range w.Days {
+			if s := w.Daily[d]; s != nil {
+				texts += len([]rune(s.Summary))
+				pieces++
+			}
+		}
+	}
+	per := 1 << 30
+	if m.MaxChars > 0 && texts > m.MaxChars && pieces > 0 {
+		per = max(m.MaxChars/pieces, 400)
+	}
+
+	b.WriteString("\n## 每周情况\n")
+	for _, w := range m.Weeks {
+		fmt.Fprintf(&b, "\n### %s\n", w.Label)
+		if w.Weekly != nil {
+			b.WriteString("（周报）\n")
+			b.WriteString(clip(w.Weekly.Summary, per))
+			b.WriteString("\n")
+			continue
+		}
+		wrote := false
+		for _, d := range w.Days {
+			if s := w.Daily[d]; s != nil {
+				fmt.Fprintf(&b, "\n#### %s 日报\n%s\n", d, clip(s.Summary, per))
+				wrote = true
+			}
+		}
+		if !wrote {
+			b.WriteString("（没有周报和日报）\n")
+		}
+	}
+
+	// A month collects many items: one line each, no details, capped.
+	var done, open, dropped []string
+	for _, td := range m.Todos {
+		line, _, _ := strings.Cut(todoLine(td), "\n")
+		switch td.Status {
+		case "done":
+			done = append(done, line)
+		case "dropped":
+			dropped = append(dropped, line)
+		default:
+			open = append(open, line)
+		}
+	}
+	section := func(title string, lines []string) {
+		fmt.Fprintf(&b, "\n## %s\n", title)
+		if len(lines) == 0 {
+			b.WriteString("无\n")
+			return
+		}
+		if len(lines) > monthlyMaxItems {
+			b.WriteString(strings.Join(lines[:monthlyMaxItems], "\n"))
+			fmt.Fprintf(&b, "\n- ……另有 %d 项\n", len(lines)-monthlyMaxItems)
+			return
+		}
+		b.WriteString(strings.Join(lines, "\n"))
+		b.WriteString("\n")
+	}
+	section("本月完成的事项", done)
+	section("仍未完成的事项", byUrgency(open, m.Todos))
+	section("本月放弃的事项", dropped)
+
+	fmt.Fprintf(&b, "\n## 下月日程（%s）\n", m.NextLabel)
+	if len(m.NextMonth) == 0 {
+		b.WriteString("无\n")
+	}
+	for i, e := range m.NextMonth {
+		if i == 60 {
+			fmt.Fprintf(&b, "- ……另有 %d 个日程\n", len(m.NextMonth)-i)
+			break
+		}
+		when := e.StartStr
+		if e.AllDay {
+			when = e.StartStr[:10] + " 全天"
+		}
+		fmt.Fprintf(&b, "- %s %s\n", when, e.Subject)
+	}
+	return b.String()
+}
+
+const monthlyMaxItems = 80
+
+// byUrgency orders the open-item lines so the cap keeps what matters most:
+// overdue and due soon first, then by priority.
+func byUrgency(lines []string, todos []agentdb.Todo) []string {
+	rank := map[string]int{}
+	prio := map[string]int{"high": 0, "medium": 1, "low": 2}
+	for _, t := range todos {
+		if t.Status != "open" && t.Status != "" {
+			continue
+		}
+		line, _, _ := strings.Cut(todoLine(t), "\n")
+		r := 30 + prio[t.Priority]*10
+		switch t.DueState {
+		case agentdb.DueOverdue:
+			r = 0
+		case agentdb.DueToday:
+			r = 1
+		case agentdb.DueSoon:
+			r = 2
+		}
+		rank[line] = r
+	}
+	out := append([]string(nil), lines...)
+	sort.SliceStable(out, func(i, j int) bool { return rank[out[i]] < rank[out[j]] })
+	return out
 }

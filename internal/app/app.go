@@ -88,7 +88,8 @@ func (a *App) load(date, from, to string, refresh bool) (*analysis.Input, error)
 type ReportWithExtras struct {
 	*analysis.Report
 	Summary *agentdb.Summary `json:"saved_summary"`
-	Weekly  *agentdb.Summary `json:"weekly_summary"` // weekly report of the week containing the day
+	Weekly  *agentdb.Summary `json:"weekly_summary"`  // weekly report of the week containing the day
+	Monthly *agentdb.Summary `json:"monthly_summary"` // monthly report of the month containing the day
 	Todos   []agentdb.Todo   `json:"open_todos"`
 }
 
@@ -100,11 +101,12 @@ func (a *App) Report(date, from, to string, refresh bool) (*ReportWithExtras, er
 	r := analysis.BuildReport(in)
 	sum, _ := a.Agent.GetSummary(r.Period.DateKey)
 	todos, _ := a.Agent.ListTodos(agentdb.TodoFilter{Status: "open"})
-	var weekly *agentdb.Summary
+	var weekly, monthly *agentdb.Summary
 	if !strings.Contains(r.Period.DateKey, "~") {
 		weekly, _ = a.Agent.GetSummary(analysis.WeekKey(in.Period.From))
+		monthly, _ = a.Agent.GetSummary(analysis.MonthKey(in.Period.From))
 	}
-	return &ReportWithExtras{Report: r, Summary: sum, Weekly: weekly, Todos: todos}, nil
+	return &ReportWithExtras{Report: r, Summary: sum, Weekly: weekly, Monthly: monthly, Todos: todos}, nil
 }
 
 // WorkReportsResult lists 日志 reports received in a period.

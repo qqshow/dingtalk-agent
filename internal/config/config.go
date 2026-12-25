@@ -66,12 +66,15 @@ type AIConfig struct {
 	DailyTime     string `json:"daily_time"`
 	WeeklyEnabled bool   `json:"weekly_enabled"`
 	WeeklyDay     int    `json:"weekly_day"`
+	// MonthlyEnabled runs the monthly report on the last day of each month.
+	MonthlyEnabled bool `json:"monthly_enabled"`
 	// MaxInputChars caps the chat digest sent to the model (default 30000).
 	MaxInputChars int `json:"max_input_chars,omitempty"`
-	// DailyPrompt / WeeklyPrompt replace how the report is written (sections,
-	// style, template). Empty means the built-in format.
-	DailyPrompt  string `json:"daily_prompt,omitempty"`
-	WeeklyPrompt string `json:"weekly_prompt,omitempty"`
+	// DailyPrompt / WeeklyPrompt / MonthlyPrompt replace how the report is
+	// written (sections, style, template). Empty means the built-in format.
+	DailyPrompt   string `json:"daily_prompt,omitempty"`
+	WeeklyPrompt  string `json:"weekly_prompt,omitempty"`
+	MonthlyPrompt string `json:"monthly_prompt,omitempty"`
 }
 
 // DefaultAIConfig is used until the user configures the assistant.

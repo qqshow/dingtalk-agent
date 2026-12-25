@@ -97,3 +97,17 @@ func WeekKey(day time.Time) string {
 	mon, sun := WeekRange(day)
 	return mon.Format("2006-01-02") + "~" + sun.Format("2006-01-02")
 }
+
+// MonthRange returns the first and last day of the month containing day.
+func MonthRange(day time.Time) (time.Time, time.Time) {
+	t := dayStart(day)
+	first := time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, time.Local)
+	return first, first.AddDate(0, 1, -1)
+}
+
+// MonthKey is the summary key of a monthly report: "YYYY-MM-01~YYYY-MM-DD"
+// (first~last day), the same format as Period.DateKey for that range.
+func MonthKey(day time.Time) string {
+	first, last := MonthRange(day)
+	return first.Format("2006-01-02") + "~" + last.Format("2006-01-02")
+}

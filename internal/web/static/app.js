@@ -668,18 +668,22 @@ function renderDashboard(r, date) {
   const focusHTML = f => f && f.length ? `<div class="focus"><h4>${icon('flag')}需要重点关注</h4><ul>${f.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : '';
   const summaryHTML = s ? `${focusHTML(s.focus)}<div class="md">${md(s.summary)}</div>`
     : ai.ready ? `<div class="empty">${esc(date)} 还没有日报<br>点右上角「生成日报」${ai.next_daily && ai.next_daily.startsWith(date) ? `，或等 ${esc(ai.next_daily.slice(11))} 自动生成` : ''}</div>`
-    : `<div class="empty">还没有 AI 日报<br>在 <a href="#/settings">设置</a> 中接入 AI（DeepSeek、通义千问等），即可一键生成日报和周报<br>
+    : `<div class="empty">还没有 AI 日报<br>在 <a href="#/settings">设置</a> 中接入 AI（DeepSeek、通义千问等），即可一键生成日报、周报和月报<br>
       或在 Claude Code 中运行：<div class="cmd"><code id="cmdText">/mcp__dingtalk__daily_summary ${esc(date)}</code>
       <button class="btn btn-sm" id="copyCmd">${icon('copy')}复制</button></div></div>`;
   const aiButtons = ai.ready ? `
+      <button class="btn btn-sm" data-ai-run="monthly" title="根据本月周报、日报、事项和下月日程生成月报">${icon('spark')}生成月报</button>
       <button class="btn btn-sm" data-ai-run="weekly" title="根据本周日报、事项和下周日程生成周报">${icon('spark')}生成周报</button>
       <button class="btn btn-sm btn-primary" data-ai-run="daily">${icon('spark')}${s ? '重新生成' : '生成日报'}</button>` : '';
-  const w = r.weekly_summary;
-  const weeklyHTML = w ? `
-        <section class="card ai-card"><details class="weekly" ${[5, 6, 0].includes(new Date().getDay()) ? 'open' : ''}>
-          <summary class="card-head"><span class="ai-badge">${icon('spark')}本周周报</span><span class="sub">${esc(w.date.replace('~', ' ~ '))}</span><div class="grow"></div>
-          <span class="sub">${esc(`${w.author || 'agent'} · ${w.updated_at.slice(5, 16)}`)}</span>${icon('chevR', 'weekly-chev')}</summary>
-          <div class="card-body">${focusHTML(w.focus)}<div class="md">${md(w.summary)}</div></div></details></section>` : '';
+  // Weekly and monthly reports fold away, open around the time they are written.
+  const periodCard = (x, title, open) => x ? `
+        <section class="card ai-card"><details class="weekly" ${open ? 'open' : ''}>
+          <summary class="card-head"><span class="ai-badge">${icon('spark')}${title}</span><span class="sub">${esc(x.date.replace('~', ' ~ '))}</span><div class="grow"></div>
+          <span class="sub">${esc(`${x.author || 'agent'} · ${x.updated_at.slice(5, 16)}`)}</span>${icon('chevR', 'weekly-chev')}</summary>
+          <div class="card-body">${focusHTML(x.focus)}<div class="md">${md(x.summary)}</div></div></details></section>` : '';
+  const now = new Date(), monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+  const weeklyHTML = periodCard(r.weekly_summary, '本周周报', [5, 6, 0].includes(now.getDay()))
+    + periodCard(r.monthly_summary, '本月月报', now.getDate() > monthEnd - 3);
 
   const openTodos = byDue(r.open_todos || []);
   const todoHTML = openTodos.length ? openTodos.slice(0, 6).map(td => `
@@ -792,6 +796,9 @@ async function startAI(kind, date) {
   } catch (e) { toast(e.message, 4000); }
 }
 let aiTimer = 0;
+const AI_KIND = { daily: '日报', weekly: '周报', monthly: '月报' };
+const aiKindLabel = k => AI_KIND[k] || '日报';
+
 function pollAI() {
   clearTimeout(aiTimer);
   aiTimer = setTimeout(async () => {
@@ -801,7 +808,7 @@ function pollAI() {
     S.ai = st;
     if (st.running) { renderAIProgress(); return pollAI(); }
     if (wasRunning && st.last) {
-      const what = st.last.kind === 'weekly' ? '周报' : '日报';
+      const what = aiKindLabel(st.last.kind);
       if (st.last.ok) toast(`${what}已生成` + (st.last.kind === 'daily' ? `：新增 ${st.last.new_items} 项事项，AI 建议更新 ${st.last.suggestions} 项` : ''), 3500);
       else toast(`${what}生成失败：${st.last.error}`, 6000);
       updateTodoBadge();
@@ -817,13 +824,13 @@ function renderAIProgress(date) {
   if (st.running) {
     const secs = Math.max(0, Math.round((Date.now() - new Date(st.started_at.replace(' ', 'T')).getTime()) / 1000));
     box.innerHTML = `<div class="ai-progress"><span class="spinner"></span>
-      <b>正在生成${st.kind === 'weekly' ? '周报' : '日报'}</b><span class="muted">${esc(st.date_key.replace('~', ' ~ '))} · ${esc(st.stage)}${st.chars ? ` · 已生成 ${st.chars} 字` : ''} · ${secs} 秒</span></div>`;
+      <b>正在生成${aiKindLabel(st.kind)}</b><span class="muted">${esc(st.date_key.replace('~', ' ~ '))} · ${esc(st.stage)}${st.chars ? ` · 已生成 ${st.chars} 字` : ''} · ${secs} 秒</span></div>`;
     return;
   }
   const l = st.last;
   const d = date || (parseRoute().params.get('date') || ymd(new Date()));
   box.innerHTML = l && !l.ok && (l.date_key === d || l.date_key.includes('~'))
-    ? `<div class="ai-progress error">${esc((l.kind === 'weekly' ? '周报' : '日报') + '生成失败：' + l.error)}<span class="muted">${esc(l.finished_at.slice(5, 16))}</span></div>` : '';
+    ? `<div class="ai-progress error">${esc(aiKindLabel(l.kind) + '生成失败：' + l.error)}<span class="muted">${esc(l.finished_at.slice(5, 16))}</span></div>` : '';
 }
 
 // ================================================================ AI CHAT
@@ -1620,13 +1627,13 @@ function aiSettingsCard(a, st) {
   const hint = (AI_PRESETS.find(p => p[0] === preset) || AI_PRESETS[0])[3];
   const last = st.last;
   const lastHTML = last ? `${last.ok ? '<span class="tag tag-green">成功</span>' : '<span class="tag tag-red">失败</span>'}
-      ${esc(last.kind === 'weekly' ? '周报' : '日报')} ${esc(last.date_key.replace('~', ' ~ '))} · ${esc(last.finished_at.slice(5, 16))}
+      ${esc(aiKindLabel(last.kind))} ${esc(last.date_key.replace('~', ' ~ '))} · ${esc(last.finished_at.slice(5, 16))}
       <span class="muted">${last.trigger === 'schedule' ? '自动' : '手动'} · ${last.seconds.toFixed(0)} 秒${last.usage && last.usage.total_tokens ? ` · ${last.usage.total_tokens} tokens` : ''}${last.input_chars ? ` · 输入 ${last.input_chars} 字` : ''}</span>
       ${last.error ? `<div style="color:var(--danger);margin-top:4px">${esc(last.error)}</div>` : ''}` : '—';
   return `<section class="card ai-card"><div class="card-head"><span class="ai-badge">${icon('spark')}AI 助手</span><div class="grow"></div>
-      <label class="switch" title="启用后可在工作台一键生成日报和周报"><input type="checkbox" id="aiEnabled" ${a.enabled ? 'checked' : ''}><i></i><span>${a.enabled ? '已启用' : '未启用'}</span></label></div>
+      <label class="switch" title="启用后可在工作台一键生成日报、周报和月报"><input type="checkbox" id="aiEnabled" ${a.enabled ? 'checked' : ''}><i></i><span>${a.enabled ? '已启用' : '未启用'}</span></label></div>
     <div class="card-body">
-      <div class="set-hint" style="margin-top:0">接入任何兼容 OpenAI 接口的大模型，每天自动整理日报、周报，提取待办和待跟踪事项，判断事项进展，并安排第二天的工作。</div>
+      <div class="set-hint" style="margin-top:0">接入任何兼容 OpenAI 接口的大模型，每天自动整理日报、周报、月报，提取待办和待跟踪事项，判断事项进展，并安排第二天的工作。</div>
       <div class="ai-form">
         <label>服务商</label>
         <select class="input" id="aiPreset">${AI_PRESETS.map(p => `<option value="${p[0]}" ${p[0] === preset ? 'selected' : ''}>${esc(p[1])}</option>`).join('')}</select>
@@ -1640,12 +1647,14 @@ function aiSettingsCard(a, st) {
           ${a.has_key && !a.key_from_env ? '<button class="btn btn-ghost btn-sm" id="aiClearKey">清除</button>' : ''}</div>
         <label>自动生成</label>
         <div class="ai-sched">
-          <label class="check-label"><input type="checkbox" id="aiDaily" ${a.daily_enabled ? 'checked' : ''}>每天</label>
+          <span class="sched-grp"><label class="check-label"><input type="checkbox" id="aiDaily" ${a.daily_enabled ? 'checked' : ''}>每天</label>
           <input class="input" type="time" id="aiTime" value="${esc(a.daily_time || '18:30')}" style="width:110px">
-          <span class="muted">生成当天日报</span>
-          <label class="check-label"><input type="checkbox" id="aiWeekly" ${a.weekly_enabled ? 'checked' : ''}>每</label>
+          <span class="muted">生成当天日报</span></span>
+          <span class="sched-grp"><label class="check-label"><input type="checkbox" id="aiWeekly" ${a.weekly_enabled ? 'checked' : ''}>每</label>
           <select class="input" id="aiWeekDay" style="width:80px">${[1, 2, 3, 4, 5, 6, 0].map(d => `<option value="${d}" ${d === a.weekly_day ? 'selected' : ''}>${WEEK[d]}</option>`).join('')}</select>
-          <span class="muted">同一时间生成本周周报</span>
+          <span class="muted">同一时间生成本周周报</span></span>
+          <span class="sched-grp"><label class="check-label"><input type="checkbox" id="aiMonthly" ${a.monthly_enabled ? 'checked' : ''}>每月最后一天</label>
+          <span class="muted">同一时间生成本月月报</span></span>
         </div>
       </div>
       ${aiPromptsBlock(a)}
@@ -1654,32 +1663,34 @@ function aiSettingsCard(a, st) {
         <button class="btn btn-primary" id="aiSave">保存</button>
         <span class="muted" id="aiTestResult"></span>
       </div>
-      <div class="set-hint">🔒 隐私：生成日报时，只会把与你相关的聊天发给模型服务商：单聊、你发过言或被 @ 的群、项目群；其他群只发送统计数字。周报只使用已生成的日报和事项，不发送聊天原文。
+      <div class="set-hint">🔒 隐私：生成日报时，只会把与你相关的聊天发给模型服务商：单聊、你发过言或被 @ 的群、项目群；其他群只发送统计数字。周报、月报只使用已生成的日报、周报和事项，不发送聊天原文。
         想让数据完全不离开电脑，请使用本机的 Ollama。API Key 保存在本地数据目录的 config.json 中。</div>
       ${a.ready ? `<div class="set-rows">
         ${a.daily_enabled ? `<div class="set-row"><div class="set-k">下次日报</div><div class="set-v">${esc(st.next_daily || '—')}</div></div>` : ''}
         ${a.weekly_enabled ? `<div class="set-row"><div class="set-k">下次周报</div><div class="set-v">${esc(st.next_weekly || '—')}</div></div>` : ''}
+        ${a.monthly_enabled ? `<div class="set-row"><div class="set-k">下次月报</div><div class="set-v">${esc(st.next_monthly || '—')}</div></div>` : ''}
         <div class="set-row"><div class="set-k">上次运行</div><div class="set-v">${lastHTML}</div></div>
       </div>` : ''}
     </div></section>`;
 }
 
 // Built-in report formats, for "恢复默认".
-let AI_DEFAULT_PROMPTS = { daily: '', weekly: '' };
+let AI_DEFAULT_PROMPTS = { daily: '', weekly: '', monthly: '' };
 
 function aiPromptsBlock(a) {
-  AI_DEFAULT_PROMPTS = { daily: a.default_daily_prompt || '', weekly: a.default_weekly_prompt || '' };
-  const custom = !!(a.daily_prompt || a.weekly_prompt);
+  AI_DEFAULT_PROMPTS = { daily: a.default_daily_prompt || '', weekly: a.default_weekly_prompt || '', monthly: a.default_monthly_prompt || '' };
+  const custom = !!(a.daily_prompt || a.weekly_prompt || a.monthly_prompt);
   const field = (kind, label, value) => `
         <div class="ai-prompt-head"><label for="ai${kind}Prompt">${label}</label>
           <button class="btn btn-ghost btn-sm" data-prompt-reset="${kind.toLowerCase()}">恢复默认</button></div>
         <textarea class="input ai-prompt" id="ai${kind}Prompt" rows="10" spellcheck="false">${esc(value)}</textarea>`;
   return `<details class="ai-prompts" ${custom ? 'open' : ''}>
-      <summary>日报 / 周报提示词${custom ? ' <span class="tag tag-green">已自定义</span>' : ''}</summary>
-      <div class="set-hint">按你的格式和需求改写日报、周报的写法：要哪些小节、写多详细、用什么模板都可以。
+      <summary>日报 / 周报 / 月报提示词${custom ? ' <span class="tag tag-green">已自定义</span>' : ''}</summary>
+      <div class="set-hint">按你的格式和需求改写日报、周报、月报的写法：要哪些小节、写多详细、用什么模板都可以。
         统计数据、聊天摘要和事项会照常发给模型；JSON 输出格式、待办提取和进展判断规则是固定的，不受这里影响。</div>
       ${field('Daily', '日报', a.daily_prompt || a.default_daily_prompt || '')}
       ${field('Weekly', '周报', a.weekly_prompt || a.default_weekly_prompt || '')}
+      ${field('Monthly', '月报', a.monthly_prompt || a.default_monthly_prompt || '')}
     </details>`;
 }
 
@@ -1695,6 +1706,8 @@ function aiFormValues() {
     weekly_day: +$('#aiWeekDay').value,
     daily_prompt: $('#aiDailyPrompt').value,
     weekly_prompt: $('#aiWeeklyPrompt').value,
+    monthly_enabled: $('#aiMonthly').checked,
+    monthly_prompt: $('#aiMonthlyPrompt').value,
   };
 }
 
@@ -1721,7 +1734,7 @@ function bindAISettings() {
     b.onclick = e => {
       e.preventDefault();
       const kind = b.dataset.promptReset;
-      $(kind === 'daily' ? '#aiDailyPrompt' : '#aiWeeklyPrompt').value = AI_DEFAULT_PROMPTS[kind];
+      $({ daily: '#aiDailyPrompt', weekly: '#aiWeeklyPrompt', monthly: '#aiMonthlyPrompt' }[kind]).value = AI_DEFAULT_PROMPTS[kind];
       toast('已恢复默认，点击保存后生效');
     };
   });

@@ -20,8 +20,9 @@ type aiSettingsView struct {
 	Ready      bool   `json:"ready"`
 	// The built-in report formats, shown when no custom prompt is set and
 	// used by "restore default".
-	DefaultDailyPrompt  string `json:"default_daily_prompt"`
-	DefaultWeeklyPrompt string `json:"default_weekly_prompt"`
+	DefaultDailyPrompt   string `json:"default_daily_prompt"`
+	DefaultWeeklyPrompt  string `json:"default_weekly_prompt"`
+	DefaultMonthlyPrompt string `json:"default_monthly_prompt"`
 }
 
 func maskKey(k string) string {
@@ -40,24 +41,27 @@ func (s *Server) aiView() aiSettingsView {
 	c := s.a.Cfg.AI()
 	return aiSettingsView{AIConfig: c, APIKey: maskKey(c.APIKey), HasKey: c.APIKey != "",
 		KeyFromEnv: config.AIKeyFromEnv(), Ready: c.Ready(),
-		DefaultDailyPrompt: ai.DefaultDailyFormat, DefaultWeeklyPrompt: ai.DefaultWeeklyFormat}
+		DefaultDailyPrompt: ai.DefaultDailyFormat, DefaultWeeklyPrompt: ai.DefaultWeeklyFormat,
+		DefaultMonthlyPrompt: ai.DefaultMonthlyFormat}
 }
 
 // aiInput is what the settings form sends. An empty or masked api_key keeps
 // the stored key; clear_key removes it.
 type aiInput struct {
-	Enabled       *bool   `json:"enabled"`
-	BaseURL       *string `json:"base_url"`
-	Model         *string `json:"model"`
-	APIKey        *string `json:"api_key"`
-	ClearKey      bool    `json:"clear_key"`
-	DailyEnabled  *bool   `json:"daily_enabled"`
-	DailyTime     *string `json:"daily_time"`
-	WeeklyEnabled *bool   `json:"weekly_enabled"`
-	WeeklyDay     *int    `json:"weekly_day"`
-	MaxInputChars *int    `json:"max_input_chars"`
-	DailyPrompt   *string `json:"daily_prompt"`
-	WeeklyPrompt  *string `json:"weekly_prompt"`
+	Enabled        *bool   `json:"enabled"`
+	BaseURL        *string `json:"base_url"`
+	Model          *string `json:"model"`
+	APIKey         *string `json:"api_key"`
+	ClearKey       bool    `json:"clear_key"`
+	DailyEnabled   *bool   `json:"daily_enabled"`
+	DailyTime      *string `json:"daily_time"`
+	WeeklyEnabled  *bool   `json:"weekly_enabled"`
+	WeeklyDay      *int    `json:"weekly_day"`
+	MonthlyEnabled *bool   `json:"monthly_enabled"`
+	MaxInputChars  *int    `json:"max_input_chars"`
+	DailyPrompt    *string `json:"daily_prompt"`
+	WeeklyPrompt   *string `json:"weekly_prompt"`
+	MonthlyPrompt  *string `json:"monthly_prompt"`
 }
 
 const maxPromptChars = 8000
@@ -117,6 +121,9 @@ func (in aiInput) merge(c config.AIConfig) (config.AIConfig, error) {
 		}
 		c.WeeklyDay = *in.WeeklyDay
 	}
+	if in.MonthlyEnabled != nil {
+		c.MonthlyEnabled = *in.MonthlyEnabled
+	}
 	if in.MaxInputChars != nil {
 		if *in.MaxInputChars != 0 && (*in.MaxInputChars < 5000 || *in.MaxInputChars > 500000) {
 			return c, errors.New("输入字数上限应在 5000 到 500000 之间")
@@ -136,6 +143,13 @@ func (in aiInput) merge(c config.AIConfig) (config.AIConfig, error) {
 			return c, err
 		}
 		c.WeeklyPrompt = p
+	}
+	if in.MonthlyPrompt != nil {
+		p, err := customPrompt(*in.MonthlyPrompt, ai.DefaultMonthlyFormat, "月报")
+		if err != nil {
+			return c, err
+		}
+		c.MonthlyPrompt = p
 	}
 	return c, nil
 }

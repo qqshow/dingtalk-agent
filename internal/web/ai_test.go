@@ -34,3 +34,15 @@ func TestMergeReportPrompts(t *testing.T) {
 		t.Error("over-long prompt accepted")
 	}
 }
+
+func TestMergeMonthly(t *testing.T) {
+	on := true
+	c, err := aiInput{MonthlyEnabled: &on, MonthlyPrompt: strp("按 OKR 写")}.merge(config.AIConfig{})
+	if err != nil || !c.MonthlyEnabled || c.MonthlyPrompt != "按 OKR 写" {
+		t.Fatalf("merge = %+v, %v", c, err)
+	}
+	c, err = aiInput{MonthlyPrompt: strp(ai.DefaultMonthlyFormat)}.merge(c)
+	if err != nil || c.MonthlyPrompt != "" {
+		t.Fatalf("default monthly prompt stored as %q, %v", c.MonthlyPrompt, err)
+	}
+}

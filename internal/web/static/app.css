@@ -501,6 +501,7 @@ mark { background: #fff1b8; color: inherit; border-radius: 2px; padding: 0 1px; 
 .ai-key { display: flex; gap: 6px; align-items: center; }
 .ai-sched { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 13px; }
 .ai-sched .muted { margin-right: 12px; }
+.ai-sched .sched-grp { display: inline-flex; flex-wrap: nowrap; gap: 8px; align-items: center; }
 .ai-prompts { margin-top: 16px; border-top: 1px solid var(--border); padding-top: 12px; }
 .ai-prompts > summary { cursor: pointer; font-size: 13px; color: var(--text-2); user-select: none; }
 .ai-prompts > summary .tag { margin-left: 6px; }

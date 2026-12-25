@@ -8,7 +8,7 @@ and expose it to AI agents via REST and MCP for daily summaries and auto-generat
 
 - **单文件，零依赖**：一个可执行文件，网页已内嵌；纯 Go 实现（含 SQLite），不需要 Python、CGO 或第三方解密工具
 - **原生解密，支持 V2 / V3**：AES-ECB，正确处理 WAL；聊天记录和日历一次完整解密约 2 秒
-- **内置 AI 助手**：接入 DeepSeek、通义千问、Kimi、智谱、OpenAI 或本机 Ollama 等兼容 OpenAI 接口的模型，每天自动生成日报、周报，提取待办、跟踪进展、安排第二天的工作；也可以直接和 AI 对话，@ 某人或某群来分析、讨论和处理工作
+- **内置 AI 助手**：接入 DeepSeek、通义千问、Kimi、智谱、OpenAI 或本机 Ollama 等兼容 OpenAI 接口的模型，每天自动生成日报、周报、月报，提取待办、跟踪进展、安排第二天的工作；也可以直接和 AI 对话，@ 某人或某群来分析、讨论和处理工作
 - **为 Agent 设计**：结构化日报统计、按重要程度排序的消息摘要、日程，以及可写回的总结和待办
 - **数据只在本机**：只读访问钉钉数据；默认只监听 `127.0.0.1`，并拦截跨站和 DNS rebinding 访问；对外的网络请求只有两种：检查 GitHub 上的新版本（可关闭），以及你启用内置 AI 助手后访问你配置的模型接口
 
@@ -18,7 +18,7 @@ and expose it to AI agents via REST and MCP for daily summaries and auto-generat
 |---|---|
 | 消息 | 浏览全部单聊、群聊和项目群，支持图片（优先显示原图，可缩放）、文件、引用、富文本和 @ 高亮；日志、公告、考勤等工作通知卡片显示完整内容；「未读」分类集中列出有未读消息的会话，可一键让 AI 找出需要处理和回复的 |
 | AI 对话 | 和 AI 讨论你的工作：可以 @ 某人或某群，AI 会结合他们的聊天记录回答，也能自己查找消息、日程和待办，帮你分析、起草回复、记下待办 |
-| 工作台 | 每日统计（消息量、互动的人、参与的群和项目、会议、待我回复）、AI 日报和周报（可一键生成）、日程时间线、@我的消息 |
+| 工作台 | 每日统计（消息量、互动的人、参与的群和项目、会议、待我回复）、AI 日报、周报和月报（可一键生成）、日程时间线、@我的消息 |
 | 待办 | AI 提取或手动添加的待办（todo）与待跟踪（follow_up）事项，支持优先级、截止日期（标出已逾期、今天到期、即将到期，并排在最前），可跳回来源会话；AI 判断已完成的事项会提示你确认 |
 | 提醒 | 有人 @我、单聊发来消息，或特别关注的人、关键词出现时弹出系统通知，点击直接打开会话；每天定时提醒已逾期和今天到期的待办 |
 | 日志 | 下属和同事提交给你的钉钉「日志」（日报、周报等），按日期和提交人查看每一项填写内容，可一键让 AI 汇总；日报中也会归纳团队日志 |
@@ -207,7 +207,8 @@ dingtalk-agent prompt -date today         输出推荐的每日总结提示词
 - **待办**：从聊天中提取新的待办和待跟踪事项，写入待办列表（重复的事项不会重复创建）
 - **跟踪进展**：对照当天聊天判断现有事项是否已完成或不再需要。AI 只给建议，在待办页面由你确认后才会生效
 - **周报**：每周固定一天（默认周五）在同一时间生成，根据本周日报、事项变化和下周日程写成，不会重新发送一周的聊天记录
-- **自定义写法**：在 **设置 → AI 助手 → 日报 / 周报提示词** 中可以改写日报、周报的写法，比如换成自己公司的日报模板、只保留几个小节、要求更简短。待办提取和进展判断的规则不受影响；点"恢复默认"可回到内置写法
+- **月报**：在工作台点"生成月报"，根据本月的周报（没有周报的周用当周日报）、事项变化和下月日程写成。在设置中打开"每月最后一天"后会自动生成；那天程序没运行的话，下个月前 3 天会补上
+- **自定义写法**：在 **设置 → AI 助手 → 日报 / 周报 / 月报提示词** 中可以改写日报、周报、月报的写法，比如换成自己公司的日报模板、只保留几个小节、要求更简短。待办提取和进展判断的规则不受影响；点"恢复默认"可回到内置写法
 
 如果程序在设定时间没有运行，当天稍后启动时会补上。如果当天已有其他 Agent（如 Claude Code）写入的日报，自动任务不会覆盖它。
 
@@ -231,7 +232,7 @@ dingtalk-agent prompt -date today         输出推荐的每日总结提示词
 如果模型不支持，AI 会根据你 @ 的人或群的聊天记录回答；问题中用「」括起来的关键词会先在全部历史中搜索，把结果一起交给 AI。回答中会有提示。
 
 **隐私**：生成日报时，只把与你相关的聊天发给模型服务商：单聊、你发过言或被 @ 的群、项目群；其他群只发送统计数字，机器人消息不发送。
-周报只使用已生成的日报和事项。AI 对话中，你 @ 的人或群的聊天记录、你附上的图片，以及 AI 为回答问题查阅的内容，会发送给模型服务商。
+周报、月报只使用已生成的日报、周报和事项。AI 对话中，你 @ 的人或群的聊天记录、你附上的图片，以及 AI 为回答问题查阅的内容，会发送给模型服务商。
 想让数据完全不离开电脑，请使用本机的 Ollama。
 
 API Key 保存在 `data/config.json` 中，也可以用环境变量 `DINGTALK_AI_API_KEY` 提供，这种方式不会写入文件。
@@ -283,6 +284,7 @@ claude mcp add dingtalk -- /path/to/dingtalk-agent mcp
 /mcp__dingtalk__daily_summary                         # 今天的日报，并自动写入待办和待跟踪事项
 /mcp__dingtalk__daily_summary yesterday
 /mcp__dingtalk__weekly_summary 2026-11-16 2026-11-20  # 周报
+/mcp__dingtalk__monthly_summary 2026-11-01 2026-11-30 # 月报
 ```
 
 生成的日报和待办会保存到本地，在网页的 **工作台** 和 **待办** 页面可以看到。
@@ -307,7 +309,7 @@ claude mcp add dingtalk -- /path/to/dingtalk-agent mcp
 | `dingtalk_search` | 关键字搜索 |
 | `dingtalk_list_conversations` | 会话列表 |
 | `dingtalk_sync` | 立即同步 |
-| `dingtalk_save_summary` / `dingtalk_get_summary` | 保存 / 读取日报 |
+| `dingtalk_save_summary` / `dingtalk_get_summary` | 保存 / 读取日报；用 from/to 指定区间时保存 / 读取周报、月报 |
 | `dingtalk_add_todos` / `dingtalk_list_todos` / `dingtalk_update_todo` | 待办和待跟踪事项；重复写入同一事项只会更新内容，不会重复创建，也不会重新打开已完成的事项。`dingtalk_list_todos` 可用 `due`（`due` / `overdue` / `today`）只列出已逾期或今天到期的事项，并返回各类到期数量 |
 
 提示词模板（MCP prompts）：`daily_summary`、`weekly_summary`。
@@ -341,7 +343,7 @@ GET    /api/settings
 PUT    /api/settings                         {"sync_interval_minutes":10}
 POST   /api/notify/test                      发送一条测试通知
 GET    /api/notify/recent?after=<id>         最近发出的提醒（浏览器模式下页面据此弹出通知）
-POST   /api/ai/run                           {"kind":"daily|weekly","date":"today"}  由内置 AI 生成日报 / 周报
+POST   /api/ai/run                           {"kind":"daily|weekly|monthly","date":"today"}  由内置 AI 生成日报 / 周报 / 月报
 POST   /api/chat/send                        {"session_id":0,"text":"...","mentions":["<cid>"],"days":7,"images":["data:image/jpeg;base64,..."]}  AI 对话（SSE 流式返回）
 GET    /api/chat/images/{id}/{name}          AI 对话中附上的图片
 GET    /api/chat/sessions                    AI 对话列表；GET/PATCH/DELETE /api/chat/sessions/{id}
@@ -417,7 +419,7 @@ data/
   window.json        窗口状态（窗口模式；macOS 的窗口大小和位置由系统保存）
   webview/           窗口内嵌浏览器（WebView2）的缓存（Windows）
   decrypted/         解密后的快照（钉钉数据有变化时生成新文件，旧文件自动清理）
-  agent.db           日报、周报和待办，建议备份
+  agent.db           日报、周报、月报和待办，建议备份
   ai_state.json      AI 助手的自动运行记录
   notify_state.json  提醒进度（已经提醒到哪条消息、今天是否已提醒待办）
   exports/           导出的 JSON 和附件

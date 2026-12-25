@@ -351,15 +351,17 @@ func (s *Server) buildTools() []Tool {
 			},
 		},
 		{
-			Name: "dingtalk_save_summary", Title: "保存每日总结",
-			Description: "保存（覆盖）某天的总结，网页“日报”页面会展示。summary 用 Markdown；focus 为需要用户重点关注的事项列表。",
+			Name: "dingtalk_save_summary", Title: "保存日报 / 周报 / 月报",
+			Description: "保存（覆盖）某天的日报，网页工作台会展示。周报、月报用 from/to 指定区间（周一~周日、月初~月末）。summary 用 Markdown；focus 为需要用户重点关注的事项列表。",
 			Schema: obj(map[string]any{
 				"date":    pDate,
+				"from":    pFrom,
+				"to":      pTo,
 				"summary": prop("string", "Markdown 格式的总结"),
 				"focus":   map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "重点关注事项（每项一句话）"},
 			}, "summary"),
 			Run: func(ctx context.Context, x map[string]any) (string, error) {
-				p, err := analysis.ParsePeriod(str(x, "date"), "", "")
+				p, err := analysis.ParsePeriod(str(x, "date"), str(x, "from"), str(x, "to"))
 				if err != nil {
 					return "", err
 				}
@@ -378,11 +380,11 @@ func (s *Server) buildTools() []Tool {
 			},
 		},
 		{
-			Name: "dingtalk_get_summary", Title: "读取每日总结", ReadOnly: true,
-			Description: "读取已保存的某天总结（可用于对比昨天的重点是否已处理）。",
-			Schema:      obj(map[string]any{"date": pDate}),
+			Name: "dingtalk_get_summary", Title: "读取日报 / 周报 / 月报", ReadOnly: true,
+			Description: "读取已保存的某天日报（可用于对比昨天的重点是否已处理）；周报、月报用 from/to 指定区间。",
+			Schema:      obj(map[string]any{"date": pDate, "from": pFrom, "to": pTo}),
 			Run: func(ctx context.Context, x map[string]any) (string, error) {
-				p, err := analysis.ParsePeriod(str(x, "date"), "", "")
+				p, err := analysis.ParsePeriod(str(x, "date"), str(x, "from"), str(x, "to"))
 				if err != nil {
 					return "", err
 				}

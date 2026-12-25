@@ -39,3 +39,21 @@ func TestParsePeriod(t *testing.T) {
 		t.Error("expected error for invalid date")
 	}
 }
+
+func TestMonthKey(t *testing.T) {
+	tests := map[string]string{
+		"2026-12-25": "2026-12-01~2026-12-31",
+		"2026-12-01": "2026-12-01~2026-12-31",
+		"2028-02-10": "2028-02-01~2028-02-29",
+		"2027-02-28": "2027-02-01~2027-02-28",
+	}
+	for day, want := range tests {
+		d, err := time.ParseInLocation("2006-01-02", day, time.Local)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := MonthKey(d); got != want {
+			t.Errorf("MonthKey(%s) = %s, want %s", day, got, want)
+		}
+	}
+}

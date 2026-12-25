@@ -486,7 +486,11 @@ func (d *DB) TodosChangedBetween(from, to string) ([]Todo, error) {
 		}
 		out = append(out, *t)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	withDueState(out, time.Now())
+	return out, nil
 }
 
 func (d *DB) DeleteTodo(id int64) error {

@@ -34,7 +34,7 @@ var (
 
 // Result describes the last finished run.
 type Result struct {
-	Kind        string  `json:"kind"` // daily | weekly
+	Kind        string  `json:"kind"` // daily | weekly | monthly
 	DateKey     string  `json:"date_key"`
 	Trigger     string  `json:"trigger"` // manual | schedule
 	OK          bool    `json:"ok"`
@@ -50,26 +50,28 @@ type Result struct {
 
 // Status is what the web UI polls.
 type Status struct {
-	Ready      bool    `json:"ready"`
-	Running    bool    `json:"running"`
-	Kind       string  `json:"kind,omitempty"`
-	DateKey    string  `json:"date_key,omitempty"`
-	Stage      string  `json:"stage,omitempty"`
-	Chars      int     `json:"chars"`
-	StartedAt  string  `json:"started_at,omitempty"`
-	Last       *Result `json:"last,omitempty"`
-	NextDaily  string  `json:"next_daily,omitempty"`
-	NextWeekly string  `json:"next_weekly,omitempty"`
+	Ready       bool    `json:"ready"`
+	Running     bool    `json:"running"`
+	Kind        string  `json:"kind,omitempty"`
+	DateKey     string  `json:"date_key,omitempty"`
+	Stage       string  `json:"stage,omitempty"`
+	Chars       int     `json:"chars"`
+	StartedAt   string  `json:"started_at,omitempty"`
+	Last        *Result `json:"last,omitempty"`
+	NextDaily   string  `json:"next_daily,omitempty"`
+	NextWeekly  string  `json:"next_weekly,omitempty"`
+	NextMonthly string  `json:"next_monthly,omitempty"`
 }
 
 // state is persisted in data/ai_state.json so restarts do not re-run jobs.
 type state struct {
-	LastDaily  string    `json:"last_daily"`  // date key handled by the scheduler
-	LastWeekly string    `json:"last_weekly"` // week key handled by the scheduler
-	TryDate    string    `json:"try_date"`
-	Tries      int       `json:"tries"`
-	LastTry    time.Time `json:"last_try"`
-	Last       *Result   `json:"last,omitempty"`
+	LastDaily   string    `json:"last_daily"`   // date key handled by the scheduler
+	LastWeekly  string    `json:"last_weekly"`  // week key handled by the scheduler
+	LastMonthly string    `json:"last_monthly"` // month key handled by the scheduler
+	TryDate     string    `json:"try_date"`
+	Tries       int       `json:"tries"`
+	LastTry     time.Time `json:"last_try"`
+	Last        *Result   `json:"last,omitempty"`
 }
 
 // Runner runs AI jobs one at a time, on demand or on schedule.
@@ -115,7 +117,7 @@ func (r *Runner) Status() Status {
 	c := r.a.Cfg.AI()
 	s.Ready = c.Ready()
 	if s.Ready {
-		s.NextDaily, s.NextWeekly = r.nextRuns(c)
+		s.NextDaily, s.NextWeekly, s.NextMonthly = r.nextRuns(c)
 	}
 	return s
 }
@@ -129,14 +131,14 @@ func (r *Runner) Test(ctx context.Context, c config.AIConfig) (string, time.Dura
 	return textutil.Snippet(out, 60), time.Since(start), err
 }
 
-// Start launches a job in the background. kind is "daily" or "weekly";
-// date is any day of the target day / week ("" = today).
+// Start launches a job in the background. kind is "daily", "weekly" or
+// "monthly"; date is any day of the target day / week / month ("" = today).
 func (r *Runner) Start(kind, date, trigger string) error {
 	if !r.a.Cfg.AI().Ready() {
 		return ErrNotReady
 	}
-	if kind != "daily" && kind != "weekly" {
-		return fmt.Errorf("unknown kind %q (daily|weekly)", kind)
+	if kind != "daily" && kind != "weekly" && kind != "monthly" {
+		return fmt.Errorf("unknown kind %q (daily|weekly|monthly)", kind)
 	}
 	day, err := analysis.ParseDay(date)
 	if err != nil {
@@ -157,8 +159,11 @@ func (r *Runner) begin(kind string, day time.Time) bool {
 	}
 	r.running = true
 	key := day.Format("2006-01-02")
-	if kind == "weekly" {
+	switch kind {
+	case "weekly":
 		key = analysis.WeekKey(day)
+	case "monthly":
+		key = analysis.MonthKey(day)
 	}
 	r.cur = Status{Kind: kind, DateKey: key, Stage: "准备中", StartedAt: r.now().Format(time.DateTime)}
 	return true
@@ -183,9 +188,12 @@ func (r *Runner) run(kind string, day time.Time, trigger string) *Result {
 	defer cancel()
 	res := &Result{Kind: kind, Trigger: trigger}
 	var err error
-	if kind == "weekly" {
+	switch kind {
+	case "weekly":
 		err = r.weekly(ctx, day, res)
-	} else {
+	case "monthly":
+		err = r.monthly(ctx, day, res)
+	default:
 		err = r.daily(ctx, day, trigger, res)
 	}
 	res.OK = err == nil
@@ -445,6 +453,80 @@ func (r *Runner) weekly(ctx context.Context, day time.Time, res *Result) error {
 	return err
 }
 
+// ---------------------------------------------------------------- monthly
+
+func (r *Runner) monthly(ctx context.Context, day time.Time, res *Result) error {
+	c := r.a.Cfg.AI()
+	first, end := analysis.MonthRange(day)
+	res.DateKey = analysis.MonthKey(day)
+	last := end
+	if today := dayOf(r.now()); today.Before(end) {
+		last = today
+	}
+	if last.Before(first) {
+		return errors.New("这个月还没有开始")
+	}
+	from, to := first.Format("2006-01-02"), last.Format("2006-01-02")
+	r.stage("同步并整理数据")
+	rep, err := r.a.Report("", from, to, true)
+	if err != nil {
+		return err
+	}
+	maxChars := c.MaxInputChars
+	if maxChars <= 0 {
+		maxChars = defaultMaxInputChars
+	}
+	m := monthlyInput{From: from, To: to, Report: rep.Report, MaxChars: maxChars}
+	for mon, _ := analysis.WeekRange(first); !mon.After(last); mon = mon.AddDate(0, 0, 7) {
+		sun := mon.AddDate(0, 0, 6)
+		lo, hi := mon, sun
+		if lo.Before(first) {
+			lo = first
+		}
+		if hi.After(last) {
+			hi = last
+		}
+		w := monthlyWeek{Label: lo.Format("2006-01-02") + " ~ " + hi.Format("2006-01-02"), Daily: map[string]*agentdb.Summary{}}
+		w.Weekly, _ = r.a.Agent.GetSummary(analysis.WeekKey(mon))
+		if w.Weekly == nil {
+			for d := lo; !d.After(hi); d = d.AddDate(0, 0, 1) {
+				k := d.Format("2006-01-02")
+				if s, _ := r.a.Agent.GetSummary(k); s != nil {
+					w.Days = append(w.Days, k)
+					w.Daily[k] = s
+				}
+			}
+		}
+		m.Weeks = append(m.Weeks, w)
+	}
+	if m.Todos, err = r.a.Agent.TodosChangedBetween(from, to); err != nil {
+		return err
+	}
+	nfirst, nlast := analysis.MonthRange(end.AddDate(0, 0, 1))
+	m.NextLabel = nfirst.Format("2006-01-02") + " ~ " + nlast.Format("2006-01-02")
+	if cal, err := r.a.Calendar("", nfirst.Format("2006-01-02"), nlast.Format("2006-01-02"), false, false); err == nil {
+		for _, e := range cal.Events {
+			if e.Kind != "approval_todo" {
+				m.NextMonth = append(m.NextMonth, e)
+			}
+		}
+	}
+	user := monthlyUserPrompt(m)
+	res.InputChars = len([]rune(user))
+
+	var out weeklyResult // same shape: summary + focus
+	if err := r.chatJSON(ctx, c, []Message{{Role: "system", Content: monthlySystem(c.MonthlyPrompt)}, {Role: "user", Content: user}}, &out, res); err != nil {
+		return err
+	}
+	if strings.TrimSpace(out.Summary) == "" {
+		return errors.New("AI 没有生成月报内容")
+	}
+	r.stage("保存结果")
+	_, err = r.a.Agent.SaveSummary(agentdb.Summary{DateKey: res.DateKey, Summary: out.Summary, Focus: out.Focus,
+		Author: AuthorPrefix + " · " + c.Model})
+	return err
+}
+
 // --------------------------------------------------------------- schedule
 
 func dayOf(t time.Time) time.Time {
@@ -463,7 +545,7 @@ func at(day time.Time, hhmm string) time.Time {
 
 // nextRuns reports when the scheduler will next produce each report.
 // Caller holds r.mu.
-func (r *Runner) nextRuns(c config.AIConfig) (daily, weekly string) {
+func (r *Runner) nextRuns(c config.AIConfig) (daily, weekly, monthly string) {
 	now := r.now()
 	today := dayOf(now)
 	if c.DailyEnabled {
@@ -489,12 +571,38 @@ func (r *Runner) nextRuns(c config.AIConfig) (daily, weekly string) {
 			break
 		}
 	}
-	return daily, weekly
+	if c.MonthlyEnabled {
+		_, end := analysis.MonthRange(today)
+		if r.st.LastMonthly == analysis.MonthKey(today) {
+			_, end = analysis.MonthRange(end.AddDate(0, 0, 1))
+		}
+		t := at(end, c.DailyTime)
+		if t.Before(now) {
+			t = now
+		}
+		monthly = t.Format("2006-01-02 15:04")
+	}
+	return daily, weekly, monthly
 }
 
-// Schedule runs the daily report every day at DailyTime and the weekly
-// report on WeeklyDay, catching up later that day if the program was not
-// running at that time. Failed runs are retried up to 3 times, 30 min apart.
+// monthlyTarget is the month the scheduler should report on today: the
+// current month on its last day, or the previous month during the first
+// days of a month (catching up when the program was not running).
+func monthlyTarget(today time.Time) (day time.Time, catchUp, ok bool) {
+	if _, end := analysis.MonthRange(today); today.Equal(end) {
+		return today, false, true
+	}
+	if today.Day() <= monthlyCatchUpDays {
+		return today.AddDate(0, 0, -today.Day()), true, true
+	}
+	return time.Time{}, false, false
+}
+
+const monthlyCatchUpDays = 3
+
+// Schedule runs the daily report every day at DailyTime, the weekly report
+// on WeeklyDay and the monthly report on the last day of the month, catching
+// up later if the program was not running at that time. Failed runs are retried up to 3 times, 30 min apart.
 func (r *Runner) Schedule(ctx context.Context) {
 	go func() {
 		t := time.NewTicker(30 * time.Second)
@@ -527,9 +635,22 @@ func (r *Runner) tick() {
 	}
 	needDaily := c.DailyEnabled && r.st.LastDaily != key
 	needWeekly := c.WeeklyEnabled && int(today.Weekday()) == c.WeeklyDay && r.st.LastWeekly != analysis.WeekKey(today)
+	monthDay, catchUp, isMonthly := monthlyTarget(today)
+	monthKey := ""
+	if isMonthly {
+		monthKey = analysis.MonthKey(monthDay)
+	}
+	needMonthly := c.MonthlyEnabled && isMonthly && r.st.LastMonthly != monthKey
 	canTry := r.st.Tries < 3 && now.Sub(r.st.LastTry) >= 30*time.Minute
 	r.mu.Unlock()
-	if !(needDaily || needWeekly) || !canTry {
+	if needMonthly && catchUp {
+		// Catching up only fills a gap: keep a report that already exists.
+		if s, _ := r.a.Agent.GetSummary(monthKey); s != nil {
+			r.mark(func(st *state) { st.LastMonthly = monthKey })
+			needMonthly = false
+		}
+	}
+	if !(needDaily || needWeekly || needMonthly) || !canTry {
 		return
 	}
 
@@ -565,6 +686,23 @@ func (r *Runner) tick() {
 		r.mark(func(st *state) {
 			if res.OK {
 				st.LastWeekly = analysis.WeekKey(today)
+			} else {
+				st.Tries++
+				st.LastTry = r.now()
+			}
+		})
+		if !res.OK {
+			return
+		}
+	}
+	if needMonthly {
+		if !r.begin("monthly", monthDay) {
+			return
+		}
+		res := r.run("monthly", monthDay, "schedule")
+		r.mark(func(st *state) {
+			if res.OK {
+				st.LastMonthly = monthKey
 			} else {
 				st.Tries++
 				st.LastTry = r.now()
