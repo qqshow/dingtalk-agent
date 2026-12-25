@@ -609,6 +609,7 @@ func (r *Runner) Schedule(ctx context.Context) {
 		defer t.Stop()
 		for {
 			r.tick()
+			r.prepareYear()
 			select {
 			case <-ctx.Done():
 				return

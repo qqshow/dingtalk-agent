@@ -97,6 +97,12 @@ func (s *Server) routes(mcp http.Handler) {
 	m.HandleFunc("POST /api/ai/test", s.apiAITest)
 	m.HandleFunc("POST /api/ai/run", s.apiAIRun)
 	m.HandleFunc("GET /api/ai/status", s.apiAIStatus)
+	m.HandleFunc("GET /api/year-review", s.apiYearReview)
+	m.HandleFunc("GET /api/year-review/status", s.apiYearStatus)
+	m.HandleFunc("POST /api/year-review/shown", s.apiYearShown)
+	m.HandleFunc("POST /api/year-review/letter", s.apiYearLetter)
+	m.HandleFunc("POST /api/year-review/image", s.apiYearImageSave)
+	m.HandleFunc("GET /api/year-review/image/{year}", s.apiYearImage)
 
 	m.HandleFunc("GET /api/agent", s.apiAgentIndex)
 	m.HandleFunc("POST /api/agent/sync", s.apiAgentSync)

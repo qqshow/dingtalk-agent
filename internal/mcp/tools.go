@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/qqshow/dingtalk-agent/internal/agentdb"
 	"github.com/qqshow/dingtalk-agent/internal/analysis"
+	"github.com/qqshow/dingtalk-agent/internal/app"
 	"github.com/qqshow/dingtalk-agent/internal/store"
 	"github.com/qqshow/dingtalk-agent/internal/textutil"
 )
@@ -377,6 +379,22 @@ func (s *Server) buildTools() []Tool {
 					return "", err
 				}
 				return "已保存 " + sum.DateKey + " 的总结", nil
+			},
+		},
+		{
+			Name: "dingtalk_year_review", Title: "年度总结", ReadOnly: true,
+			Description: "某一年在钉钉上的工作总结：消息与字数、被 @ 次数和回复速度、互动的人和群、会议数与时长、活跃时段、深夜与周末、年度称号，以及一封内置的年度寄语。coverage 说明消息数据覆盖的月份（钉钉电脑端只保存本机同步过的消息）；会议数据是全年的。",
+			Schema:      obj(map[string]any{"year": prop("integer", "年份，默认今年（1 月默认上一年）")}),
+			Run: func(ctx context.Context, x map[string]any) (string, error) {
+				year := app.DefaultReviewYear(time.Now())
+				if v, ok := x["year"].(float64); ok && v > 0 {
+					year = int(v)
+				}
+				y, err := a.YearReview(year)
+				if err != nil {
+					return "", err
+				}
+				return toJSON(map[string]any{"review": y, "template_letter": analysis.TemplateLetter(y)}), nil
 			},
 		},
 		{

@@ -209,7 +209,7 @@ function setQuery(params) {
   history.replaceState(null, '', `#/${r.name}${r.arg ? '/' + encodeURIComponent(r.arg) : ''}${q ? '?' + q : ''}`);
 }
 
-const VIEWS = { chat: viewChat, ai: viewAI, report: viewReport, todos: viewTodos, reports: viewReports, notices: viewNotices, calendar: viewCalendar, search: viewSearch, exports: viewExports, settings: viewSettings };
+const VIEWS = { year: viewYear, chat: viewChat, ai: viewAI, report: viewReport, todos: viewTodos, reports: viewReports, notices: viewNotices, calendar: viewCalendar, search: viewSearch, exports: viewExports, settings: viewSettings };
 let renderSeq = 0;
 async function render() {
   const r = parseRoute();
@@ -608,8 +608,10 @@ async function viewReport(r, alive) {
         <input type="date" class="input" id="dPick" value="${esc(date)}">
         <button class="btn btn-icon" id="dNext" title="后一天">${icon('chevR')}</button>
         <button class="btn" id="dToday">今天</button>
+        <a class="btn" href="#/year" title="回顾这一年">${icon('spark')}年度总结</a>
       </div>
     </div>
+    ${yearBanner()}
     <div class="stats" id="stats">${'<div class="stat skeleton" style="height:72px"></div>'.repeat(6)}</div>
     <div id="dashBody"></div></div></div>`;
   const shift = n => { const d = parseDay(date); d.setDate(d.getDate() + n); go(`#/report?date=${ymd(d)}`); };
@@ -623,6 +625,14 @@ async function viewReport(r, alive) {
   S.ai = aiSt;
   renderDashboard(rep, date);
   if (aiSt && aiSt.running) pollAI();
+}
+
+// From mid-December to the end of January the workbench invites a look back.
+function yearBanner() {
+  const d = new Date(), m = d.getMonth() + 1;
+  if (!((m === 12 && d.getDate() >= 15) || m === 1)) return '';
+  const y = m === 1 ? d.getFullYear() - 1 : d.getFullYear();
+  return `<a class="year-banner" href="#/year?year=${y}"><b>${y}</b><span><strong>你的 ${y} 年度总结出炉了</strong><small>开过多少会、被 @ 多少次、敲下多少字……来看看这一年的你</small></span><i>去看看 →</i></a>`;
 }
 
 function greeting() {

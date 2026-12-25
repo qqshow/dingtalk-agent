@@ -19,6 +19,7 @@ and expose it to AI agents via REST and MCP for daily summaries and auto-generat
 | 消息 | 浏览全部单聊、群聊和项目群，支持图片（优先显示原图，可缩放）、文件、引用、富文本和 @ 高亮；日志、公告、考勤等工作通知卡片显示完整内容；「未读」分类集中列出有未读消息的会话，可一键让 AI 找出需要处理和回复的 |
 | AI 对话 | 和 AI 讨论你的工作：可以 @ 某人或某群，AI 会结合他们的聊天记录回答，也能自己查找消息、日程和待办，帮你分析、起草回复、记下待办 |
 | 工作台 | 每日统计（消息量、互动的人、参与的群和项目、会议、待我回复）、AI 日报、周报和月报（可一键生成）、日程时间线、@我的消息 |
+| 年度总结 | 回顾一年的工作：发出多少消息、敲下多少字、被 @ 多少次和多快回复、和多少同事一起做事、开了多少会、最投入的时段和通常开始、结束回消息的时间（按消息时间统计，不是考勤打卡）、高光时刻，再加上年度称号和一句寄语（接入 AI 时由 AI 来写），最后可以保存一张不含人名和群名的分享图。每年 12 月 15 日到次年 1 月底，程序会在后台提前准备好，准备好后打开钉钉助手时弹出一次；平时也可以在工作台点「年度总结」打开 |
 | 待办 | AI 提取或手动添加的待办（todo）与待跟踪（follow_up）事项，支持优先级、截止日期（标出已逾期、今天到期、即将到期，并排在最前），可跳回来源会话；AI 判断已完成的事项会提示你确认 |
 | 提醒 | 有人 @我、单聊发来消息，或特别关注的人、关键词出现时弹出系统通知，点击直接打开会话；每天定时提醒已逾期和今天到期的待办 |
 | 日志 | 下属和同事提交给你的钉钉「日志」（日报、周报等），按日期和提交人查看每一项填写内容，可一键让 AI 汇总；日报中也会归纳团队日志 |
@@ -208,6 +209,7 @@ dingtalk-agent prompt -date today         输出推荐的每日总结提示词
 - **跟踪进展**：对照当天聊天判断现有事项是否已完成或不再需要。AI 只给建议，在待办页面由你确认后才会生效
 - **周报**：每周固定一天（默认周五）在同一时间生成，根据本周日报、事项变化和下周日程写成，不会重新发送一周的聊天记录
 - **月报**：在工作台点"生成月报"，根据本月的周报（没有周报的周用当周日报）、事项变化和下月日程写成。在设置中打开"每月最后一天"后会自动生成；那天程序没运行的话，下个月前 3 天会补上
+- **年度寄语**：12 月 15 日到次年 1 月底，AI 会根据这一年的统计数字提前写好一句寄语，显示在年度总结弹窗、寄语页和分享图上；不满意可以在寄语页点"换一句"。没有接入 AI 或生成失败时使用内置的寄语
 - **自定义写法**：在 **设置 → AI 助手 → 日报 / 周报 / 月报提示词** 中可以改写日报、周报、月报的写法，比如换成自己公司的日报模板、只保留几个小节、要求更简短。待办提取和进展判断的规则不受影响；点"恢复默认"可回到内置写法
 
 如果程序在设定时间没有运行，当天稍后启动时会补上。如果当天已有其他 Agent（如 Claude Code）写入的日报，自动任务不会覆盖它。
@@ -232,7 +234,7 @@ dingtalk-agent prompt -date today         输出推荐的每日总结提示词
 如果模型不支持，AI 会根据你 @ 的人或群的聊天记录回答；问题中用「」括起来的关键词会先在全部历史中搜索，把结果一起交给 AI。回答中会有提示。
 
 **隐私**：生成日报时，只把与你相关的聊天发给模型服务商：单聊、你发过言或被 @ 的群、项目群；其他群只发送统计数字，机器人消息不发送。
-周报、月报只使用已生成的日报、周报和事项。AI 对话中，你 @ 的人或群的聊天记录、你附上的图片，以及 AI 为回答问题查阅的内容，会发送给模型服务商。
+周报、月报只使用已生成的日报、周报和事项。年度寄语只发送统计数字和年度称号，不发送聊天内容和任何人名、群名（包括你自己的名字）。AI 对话中，你 @ 的人或群的聊天记录、你附上的图片，以及 AI 为回答问题查阅的内容，会发送给模型服务商。
 想让数据完全不离开电脑，请使用本机的 Ollama。
 
 API Key 保存在 `data/config.json` 中，也可以用环境变量 `DINGTALK_AI_API_KEY` 提供，这种方式不会写入文件。
@@ -309,6 +311,7 @@ claude mcp add dingtalk -- /path/to/dingtalk-agent mcp
 | `dingtalk_search` | 关键字搜索 |
 | `dingtalk_list_conversations` | 会话列表 |
 | `dingtalk_sync` | 立即同步 |
+| `dingtalk_year_review` | 年度总结：消息与字数、@ 与回复速度、互动的人和群、会议、活跃时段、年度称号和内置寄语；`coverage` 说明聊天数据覆盖了哪几个月 |
 | `dingtalk_save_summary` / `dingtalk_get_summary` | 保存 / 读取日报；用 from/to 指定区间时保存 / 读取周报、月报 |
 | `dingtalk_add_todos` / `dingtalk_list_todos` / `dingtalk_update_todo` | 待办和待跟踪事项；重复写入同一事项只会更新内容，不会重复创建，也不会重新打开已完成的事项。`dingtalk_list_todos` 可用 `due`（`due` / `overdue` / `today`）只列出已逾期或今天到期的事项，并返回各类到期数量 |
 
@@ -344,6 +347,12 @@ PUT    /api/settings                         {"sync_interval_minutes":10}
 POST   /api/notify/test                      发送一条测试通知
 GET    /api/notify/recent?after=<id>         最近发出的提醒（浏览器模式下页面据此弹出通知）
 POST   /api/ai/run                           {"kind":"daily|weekly|monthly","date":"today"}  由内置 AI 生成日报 / 周报 / 月报
+GET    /api/year-review?year=2026             年度总结（数据、寄语）；1 月默认上一年
+GET    /api/year-review/status               是否该弹出年度总结（在 12 月 15 日到次年 1 月底、已准备好、今年还没弹过）
+POST   /api/year-review/shown                {"year":"2026"}  记下今年已弹出
+POST   /api/year-review/letter               {"year":"2026"}  由内置 AI 重新写一句年度寄语
+POST   /api/year-review/image                {"year":"2026","png":"data:image/png;base64,..."}  保存分享图片
+GET    /api/year-review/image/{year}         下载分享图片
 POST   /api/chat/send                        {"session_id":0,"text":"...","mentions":["<cid>"],"days":7,"images":["data:image/jpeg;base64,..."]}  AI 对话（SSE 流式返回）
 GET    /api/chat/images/{id}/{name}          AI 对话中附上的图片
 GET    /api/chat/sessions                    AI 对话列表；GET/PATCH/DELETE /api/chat/sessions/{id}
@@ -421,6 +430,7 @@ data/
   decrypted/         解密后的快照（钉钉数据有变化时生成新文件，旧文件自动清理）
   agent.db           日报、周报、月报和待办，建议备份
   ai_state.json      AI 助手的自动运行记录
+  year_review/       年度总结的 AI 寄语、分享图片和是否已弹出
   notify_state.json  提醒进度（已经提醒到哪条消息、今天是否已提醒待办）
   exports/           导出的 JSON 和附件
   sync_state.json    同步状态
