@@ -2,6 +2,7 @@ package web
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -17,6 +18,10 @@ type aiSettingsView struct {
 	HasKey     bool   `json:"has_key"`
 	KeyFromEnv bool   `json:"key_from_env"`
 	Ready      bool   `json:"ready"`
+	// The built-in report formats, shown when no custom prompt is set and
+	// used by "restore default".
+	DefaultDailyPrompt  string `json:"default_daily_prompt"`
+	DefaultWeeklyPrompt string `json:"default_weekly_prompt"`
 }
 
 func maskKey(k string) string {
@@ -34,7 +39,8 @@ func maskKey(k string) string {
 func (s *Server) aiView() aiSettingsView {
 	c := s.a.Cfg.AI()
 	return aiSettingsView{AIConfig: c, APIKey: maskKey(c.APIKey), HasKey: c.APIKey != "",
-		KeyFromEnv: config.AIKeyFromEnv(), Ready: c.Ready()}
+		KeyFromEnv: config.AIKeyFromEnv(), Ready: c.Ready(),
+		DefaultDailyPrompt: ai.DefaultDailyFormat, DefaultWeeklyPrompt: ai.DefaultWeeklyFormat}
 }
 
 // aiInput is what the settings form sends. An empty or masked api_key keeps
@@ -50,6 +56,23 @@ type aiInput struct {
 	WeeklyEnabled *bool   `json:"weekly_enabled"`
 	WeeklyDay     *int    `json:"weekly_day"`
 	MaxInputChars *int    `json:"max_input_chars"`
+	DailyPrompt   *string `json:"daily_prompt"`
+	WeeklyPrompt  *string `json:"weekly_prompt"`
+}
+
+const maxPromptChars = 8000
+
+// customPrompt normalizes a report prompt from the form. The built-in text
+// (or nothing) is stored as "", so later improvements to it still apply.
+func customPrompt(in, def, kind string) (string, error) {
+	p := strings.TrimSpace(strings.ReplaceAll(in, "\r\n", "\n"))
+	if p == "" || p == strings.TrimSpace(def) {
+		return "", nil
+	}
+	if len([]rune(p)) > maxPromptChars {
+		return "", fmt.Errorf("%s提示词不能超过 %d 字", kind, maxPromptChars)
+	}
+	return p, nil
 }
 
 // merge applies the form on top of the stored settings (stored key, not the
@@ -99,6 +122,20 @@ func (in aiInput) merge(c config.AIConfig) (config.AIConfig, error) {
 			return c, errors.New("输入字数上限应在 5000 到 500000 之间")
 		}
 		c.MaxInputChars = *in.MaxInputChars
+	}
+	if in.DailyPrompt != nil {
+		p, err := customPrompt(*in.DailyPrompt, ai.DefaultDailyFormat, "日报")
+		if err != nil {
+			return c, err
+		}
+		c.DailyPrompt = p
+	}
+	if in.WeeklyPrompt != nil {
+		p, err := customPrompt(*in.WeeklyPrompt, ai.DefaultWeeklyFormat, "周报")
+		if err != nil {
+			return c, err
+		}
+		c.WeeklyPrompt = p
 	}
 	return c, nil
 }

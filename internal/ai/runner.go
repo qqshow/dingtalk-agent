@@ -306,7 +306,7 @@ func (r *Runner) daily(ctx context.Context, day time.Time, trigger string, res *
 	res.InputChars = len([]rune(user))
 
 	var out dailyResult
-	if err := r.chatJSON(ctx, c, []Message{{Role: "system", Content: dailySystem}, {Role: "user", Content: user}}, &out, res); err != nil {
+	if err := r.chatJSON(ctx, c, []Message{{Role: "system", Content: dailySystem(c.DailyPrompt)}, {Role: "user", Content: user}}, &out, res); err != nil {
 		return err
 	}
 	r.stage("保存结果")
@@ -433,7 +433,7 @@ func (r *Runner) weekly(ctx context.Context, day time.Time, res *Result) error {
 	res.InputChars = len([]rune(user))
 
 	var out weeklyResult
-	if err := r.chatJSON(ctx, c, []Message{{Role: "system", Content: weeklySystem}, {Role: "user", Content: user}}, &out, res); err != nil {
+	if err := r.chatJSON(ctx, c, []Message{{Role: "system", Content: weeklySystem(c.WeeklyPrompt)}, {Role: "user", Content: user}}, &out, res); err != nil {
 		return err
 	}
 	if strings.TrimSpace(out.Summary) == "" {

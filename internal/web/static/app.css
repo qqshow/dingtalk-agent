@@ -501,6 +501,11 @@ mark { background: #fff1b8; color: inherit; border-radius: 2px; padding: 0 1px; 
 .ai-key { display: flex; gap: 6px; align-items: center; }
 .ai-sched { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 13px; }
 .ai-sched .muted { margin-right: 12px; }
+.ai-prompts { margin-top: 16px; border-top: 1px solid var(--border); padding-top: 12px; }
+.ai-prompts > summary { cursor: pointer; font-size: 13px; color: var(--text-2); user-select: none; }
+.ai-prompts > summary .tag { margin-left: 6px; }
+.ai-prompt-head { display: flex; align-items: center; justify-content: space-between; margin: 12px 0 6px; font-size: 13px; color: var(--text-2); }
+.ai-prompt { width: 100%; height: auto; min-height: 160px; resize: vertical; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12.5px; line-height: 1.6; padding: 10px 12px; }
 .check-label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
 .check-label input { accent-color: var(--primary); width: 14px; height: 14px; }
 .ai-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 14px; }

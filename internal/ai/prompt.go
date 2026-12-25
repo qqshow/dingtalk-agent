@@ -10,7 +10,12 @@ import (
 	"github.com/qqshow/dingtalk-agent/internal/textutil"
 )
 
-const dailySystem = `你是用户的工作助理。用户会给你他某一天的钉钉工作数据（统计、日程、与他相关的聊天记录摘要）以及他现有的未完成事项。
+// The system prompts have two parts. The protocol (JSON shape, item
+// extraction rules) is fixed because the results are parsed and stored; the
+// format part says how to write the report and can be replaced by the user
+// (config.AIConfig.DailyPrompt / WeeklyPrompt) to match their own template.
+
+const dailyProtocol = `你是用户的工作助理。用户会给你他某一天的钉钉工作数据（统计、日程、与他相关的聊天记录摘要）以及他现有的未完成事项。
 请据此写日报、找出需要他重点关注的事、提取新的待办和待跟踪事项，并判断现有事项的进展。
 
 只输出一个 JSON 对象，不要输出任何其他文字，格式如下：
@@ -25,9 +30,20 @@ const dailySystem = `你是用户的工作助理。用户会给你他某一天�
   "todo_updates": [
     {"id": 现有事项编号, "suggest": "done 或 dropped", "reason": "依据，引用聊天中的关键内容"}
   ]
-}
+}`
 
-日报（summary）使用中文 Markdown，包含以下小节（没有内容的小节写“无”）：
+const dailyRules = `提取事项（new_items）的规则：
+- kind="todo"：需要我亲自完成的事（别人请我做的、我承诺要做的、会议中分给我的）。
+- kind="follow_up"：需要我跟踪或催办的事（我安排给别人的、别人承诺会回复我的、等待外部结果的）。
+- 不要提取闲聊、通知、机器人消息、已经解决的问题；钉钉审批待办已在钉钉中跟踪，不要重复创建。
+- 与现有未完成事项重复的不要再提取。
+
+判断现有事项（todo_updates）的规则：
+- 只有聊天记录明确显示已完成（例如对方确认收到、我说已经发了、问题已解决）才建议 done；明确取消或不再需要才建议 dropped。
+- 没有明确依据的不要列出。你的建议需要用户确认后才会生效。`
+
+// DefaultDailyFormat is how the daily report is written unless the user set their own.
+const DefaultDailyFormat = `日报（summary）使用中文 Markdown，包含以下小节（没有内容的小节写“无”）：
 ## 今日概览
 消息量、互动人数、参与的群/项目数、会议数和会议时长。直接使用数据中的统计数字，不要自己数。
 ## 今日会议
@@ -41,27 +57,18 @@ const dailySystem = `你是用户的工作助理。用户会给你他某一天�
 ## 我今天做了什么
 根据我发送的消息和参加的会议归纳。
 ## 明日安排
-列出明日日程；再结合未完成事项的截止日期和优先级，给出明天的时间安排建议（哪个时段做什么、会前要准备什么）。
+列出明日日程；再结合未完成事项的截止日期和优先级，给出明天的时间安排建议（哪个时段做什么、会前要准备什么）。`
 
-提取事项（new_items）的规则：
-- kind="todo"：需要我亲自完成的事（别人请我做的、我承诺要做的、会议中分给我的）。
-- kind="follow_up"：需要我跟踪或催办的事（我安排给别人的、别人承诺会回复我的、等待外部结果的）。
-- 不要提取闲聊、通知、机器人消息、已经解决的问题；钉钉审批待办已在钉钉中跟踪，不要重复创建。
-- 与现有未完成事项重复的不要再提取。
-
-判断现有事项（todo_updates）的规则：
-- 只有聊天记录明确显示已完成（例如对方确认收到、我说已经发了、问题已解决）才建议 done；明确取消或不再需要才建议 dropped。
-- 没有明确依据的不要列出。你的建议需要用户确认后才会生效。`
-
-const weeklySystem = `你是用户的工作助理。用户会给你他一周的钉钉工作统计、每天的日报、事项变化和下周日程。请写一份周报。
+const weeklyProtocol = `你是用户的工作助理。用户会给你他一周的钉钉工作统计、每天的日报、事项变化和下周日程。请写一份周报。
 
 只输出一个 JSON 对象，不要输出任何其他文字，格式如下：
 {
   "summary": "周报全文（Markdown）",
   "focus": ["下周需要重点关注的事项，每项一句话，按重要程度排序"]
-}
+}`
 
-周报（summary）使用中文 Markdown，包含以下小节（没有内容的小节写“无”）：
+// DefaultWeeklyFormat is how the weekly report is written unless the user set their own.
+const DefaultWeeklyFormat = `周报（summary）使用中文 Markdown，包含以下小节（没有内容的小节写“无”）：
 ## 本周概览
 消息量、互动人数、参与的群/项目数、会议数和会议时长。直接使用统计数字，不要自己数。
 ## 项目进展与风险
@@ -71,9 +78,27 @@ const weeklySystem = `你是用户的工作助理。用户会给你他一周的�
 ## 待处理与待跟踪
 仍未完成的事项，标出已逾期或临近截止的。
 ## 下周安排
-结合下周日程和未完成事项，给出下周的工作安排建议和需要提前准备的事。
+结合下周日程和未完成事项，给出下周的工作安排建议和需要提前准备的事。`
 
-某天没有日报时，只根据统计数字和事项变化概括，不要编造细节。`
+const weeklyRules = `某天没有日报时，只根据统计数字和事项变化概括，不要编造细节。`
+
+// formatSection wraps the report-writing instructions. A custom format may
+// ask for anything, but the answer must still be the JSON object above.
+func formatSection(kind, custom, def string) string {
+	f := strings.TrimSpace(custom)
+	if f == "" {
+		return def
+	}
+	return "以下是用户自定义的" + kind + "写法要求，summary 字段的内容按它来写（仍然只输出上面的 JSON 对象）：\n" + f
+}
+
+func dailySystem(custom string) string {
+	return dailyProtocol + "\n\n" + formatSection("日报", custom, DefaultDailyFormat) + "\n\n" + dailyRules
+}
+
+func weeklySystem(custom string) string {
+	return weeklyProtocol + "\n\n" + formatSection("周报", custom, DefaultWeeklyFormat) + "\n\n" + weeklyRules
+}
 
 func todoLine(t agentdb.Todo) string {
 	kind := "待办"

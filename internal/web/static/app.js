@@ -1648,6 +1648,7 @@ function aiSettingsCard(a, st) {
           <span class="muted">同一时间生成本周周报</span>
         </div>
       </div>
+      ${aiPromptsBlock(a)}
       <div class="ai-actions">
         <button class="btn" id="aiTest">${icon('sync')}测试连接</button>
         <button class="btn btn-primary" id="aiSave">保存</button>
@@ -1663,6 +1664,25 @@ function aiSettingsCard(a, st) {
     </div></section>`;
 }
 
+// Built-in report formats, for "恢复默认".
+let AI_DEFAULT_PROMPTS = { daily: '', weekly: '' };
+
+function aiPromptsBlock(a) {
+  AI_DEFAULT_PROMPTS = { daily: a.default_daily_prompt || '', weekly: a.default_weekly_prompt || '' };
+  const custom = !!(a.daily_prompt || a.weekly_prompt);
+  const field = (kind, label, value) => `
+        <div class="ai-prompt-head"><label for="ai${kind}Prompt">${label}</label>
+          <button class="btn btn-ghost btn-sm" data-prompt-reset="${kind.toLowerCase()}">恢复默认</button></div>
+        <textarea class="input ai-prompt" id="ai${kind}Prompt" rows="10" spellcheck="false">${esc(value)}</textarea>`;
+  return `<details class="ai-prompts" ${custom ? 'open' : ''}>
+      <summary>日报 / 周报提示词${custom ? ' <span class="tag tag-green">已自定义</span>' : ''}</summary>
+      <div class="set-hint">按你的格式和需求改写日报、周报的写法：要哪些小节、写多详细、用什么模板都可以。
+        统计数据、聊天摘要和事项会照常发给模型；JSON 输出格式、待办提取和进展判断规则是固定的，不受这里影响。</div>
+      ${field('Daily', '日报', a.daily_prompt || a.default_daily_prompt || '')}
+      ${field('Weekly', '周报', a.weekly_prompt || a.default_weekly_prompt || '')}
+    </details>`;
+}
+
 function aiFormValues() {
   return {
     enabled: $('#aiEnabled').checked,
@@ -1673,6 +1693,8 @@ function aiFormValues() {
     daily_time: $('#aiTime').value || '18:30',
     weekly_enabled: $('#aiWeekly').checked,
     weekly_day: +$('#aiWeekDay').value,
+    daily_prompt: $('#aiDailyPrompt').value,
+    weekly_prompt: $('#aiWeeklyPrompt').value,
   };
 }
 
@@ -1695,6 +1717,14 @@ function bindAISettings() {
     } catch (e) { toast(e.message, 4000); return false; }
   };
   $('#aiSave').onclick = () => save();
+  document.querySelectorAll('[data-prompt-reset]').forEach(b => {
+    b.onclick = e => {
+      e.preventDefault();
+      const kind = b.dataset.promptReset;
+      $(kind === 'daily' ? '#aiDailyPrompt' : '#aiWeeklyPrompt').value = AI_DEFAULT_PROMPTS[kind];
+      toast('已恢复默认，点击保存后生效');
+    };
+  });
   $('#aiEnabled').onchange = () => save();
   const clear = $('#aiClearKey');
   if (clear) clear.onclick = () => confirm('清除已保存的 API Key？') && save({ clear_key: true, api_key: '' });

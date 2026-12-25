@@ -68,6 +68,10 @@ type AIConfig struct {
 	WeeklyDay     int    `json:"weekly_day"`
 	// MaxInputChars caps the chat digest sent to the model (default 30000).
 	MaxInputChars int `json:"max_input_chars,omitempty"`
+	// DailyPrompt / WeeklyPrompt replace how the report is written (sections,
+	// style, template). Empty means the built-in format.
+	DailyPrompt  string `json:"daily_prompt,omitempty"`
+	WeeklyPrompt string `json:"weekly_prompt,omitempty"`
 }
 
 // DefaultAIConfig is used until the user configures the assistant.
