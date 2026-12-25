@@ -51,6 +51,7 @@ type Result struct {
 // Status is what the web UI polls.
 type Status struct {
 	Ready       bool    `json:"ready"`
+	Configured  bool    `json:"configured"` // endpoint and model filled in, but switched off
 	Running     bool    `json:"running"`
 	Kind        string  `json:"kind,omitempty"`
 	DateKey     string  `json:"date_key,omitempty"`
@@ -116,6 +117,7 @@ func (r *Runner) Status() Status {
 	s.Last = r.st.Last
 	c := r.a.Cfg.AI()
 	s.Ready = c.Ready()
+	s.Configured = !c.Enabled && strings.TrimSpace(c.BaseURL) != "" && strings.TrimSpace(c.Model) != ""
 	if s.Ready {
 		s.NextDaily, s.NextWeekly, s.NextMonthly = r.nextRuns(c)
 	}

@@ -15,10 +15,11 @@ import (
 
 func TestEndpoint(t *testing.T) {
 	for in, want := range map[string]string{
-		"https://api.deepseek.com/v1":                "https://api.deepseek.com/v1/chat/completions",
-		"https://api.deepseek.com/v1/":               "https://api.deepseek.com/v1/chat/completions",
-		"http://localhost:11434/v1/chat/completions": "http://localhost:11434/v1/chat/completions",
-		" https://open.bigmodel.cn/api/paas/v4 ":     "https://open.bigmodel.cn/api/paas/v4/chat/completions",
+		"https://api.deepseek.com/v1":                 "https://api.deepseek.com/v1/chat/completions",
+		"https://api.deepseek.com/v1/":                "https://api.deepseek.com/v1/chat/completions",
+		"http://localhost:11434/v1/chat/completions":  "http://localhost:11434/v1/chat/completions",
+		" https://open.bigmodel.cn/api/paas/v4 ":      "https://open.bigmodel.cn/api/paas/v4/chat/completions",
+		"https://open.bigmodel.cn/api/coding/paas/v4": "https://open.bigmodel.cn/api/coding/paas/v4/chat/completions",
 	} {
 		if got := (&Client{BaseURL: in}).Endpoint(); got != want {
 			t.Errorf("Endpoint(%q) = %q, want %q", in, got, want)
@@ -164,5 +165,24 @@ func TestApplyDaily(t *testing.T) {
 	got, _ = db.UpdateTodo(id1, agentdb.TodoPatch{Status: &done})
 	if got.Status != "done" || got.AISuggest != "" {
 		t.Fatalf("confirming should clear the suggestion: %+v", got)
+	}
+}
+
+func TestModels(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v4/models" || r.Header.Get("Authorization") != "Bearer k" {
+			w.WriteHeader(401)
+			fmt.Fprint(w, `{"error":{"message":"bad key"}}`)
+			return
+		}
+		fmt.Fprint(w, `{"object":"list","data":[{"id":"glm-b"},{"id":"glm-a"},{"id":"glm-b"}]}`)
+	}))
+	defer srv.Close()
+	got, err := (&Client{BaseURL: srv.URL + "/v4/chat/completions", APIKey: "k"}).Models(context.Background())
+	if err != nil || strings.Join(got, ",") != "glm-a,glm-b" {
+		t.Fatalf("Models = %v, %v", got, err)
+	}
+	if _, err := (&Client{BaseURL: srv.URL + "/v4", APIKey: "x"}).Models(context.Background()); err == nil || !strings.Contains(err.Error(), "bad key") {
+		t.Fatalf("want auth error, got %v", err)
 	}
 }

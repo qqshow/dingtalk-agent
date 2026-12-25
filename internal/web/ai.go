@@ -196,6 +196,27 @@ func (s *Server) apiAITest(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"ok": true, "reply": reply, "ms": d.Milliseconds()})
 }
 
+// apiAIModels lists the models of the endpoint in the form (unsaved values
+// win, the saved key is used when the key field is left blank).
+func (s *Server) apiAIModels(w http.ResponseWriter, r *http.Request) {
+	var in aiInput
+	if err := decodeBody(r, &in); err != nil {
+		writeErr(w, 400, err)
+		return
+	}
+	c, err := in.merge(s.a.Cfg.AI())
+	if err != nil {
+		writeErr(w, 400, err)
+		return
+	}
+	ids, err := (&ai.Client{BaseURL: c.BaseURL, APIKey: c.APIKey}).Models(r.Context())
+	if err != nil {
+		writeJSON(w, 200, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "models": ids})
+}
+
 func (s *Server) apiAIRun(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Kind string `json:"kind"`

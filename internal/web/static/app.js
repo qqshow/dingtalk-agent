@@ -272,6 +272,33 @@ async function viewChat(r, alive) {
   $$('.conv').forEach(el => el.classList.toggle('active', el.dataset.cid === r.arg));
 }
 
+// Letters find Chinese titles by pinyin: full syllables, initials or a mix
+// ("zhangs", "zs"), matched on consecutive characters. Mirrors internal/pinyin.
+function pinyinMatch(py, q) {
+  if (!py || !q) return false;
+  const alts = py.map(s => s.split('|')), memo = new Map();
+  const walk = (i, p) => {
+    if (p === q.length) return true;
+    if (i === alts.length) return false;
+    const k = i * 1000 + p;
+    if (memo.has(k)) return memo.get(k);
+    let ok = false;
+    for (const a of alts[i]) {
+      for (let n = Math.min(a.length, q.length - p); n >= 1 && !ok; n--) {
+        if (q.startsWith(a.slice(0, n), p)) ok = walk(i + 1, p + n);
+      }
+      if (ok) break;
+    }
+    memo.set(k, ok);
+    return ok;
+  };
+  for (let i = 0; i < alts.length; i++) if (walk(i, 0)) return true;
+  return false;
+}
+function pinyinQuery(kw) { return /^[a-z0-9' ]+$/.test(kw) ? kw.replace(/[' ]/g, '') : ''; }
+// titleMatch: kw is lowercased; matches the title text or its pinyin.
+function titleMatch(c, kw) { return !kw || c.title.toLowerCase().includes(kw) || pinyinMatch(c.py, pinyinQuery(kw)); }
+
 function filteredConvs() {
   const kw = S.convSearch.toLowerCase();
   return S.convs.filter(c => {
@@ -279,7 +306,7 @@ function filteredConvs() {
     if (S.convFilter === 'group' && c.type !== 'group') return false;
     if (S.convFilter === 'project' && !c.is_project) return false;
     if (S.convFilter === 'unread' && !(c.unread_count > 0)) return false;
-    return !kw || c.title.toLowerCase().includes(kw);
+    return titleMatch(c, kw);
   });
 }
 
@@ -678,6 +705,7 @@ function renderDashboard(r, date) {
   const focusHTML = f => f && f.length ? `<div class="focus"><h4>${icon('flag')}需要重点关注</h4><ul>${f.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : '';
   const summaryHTML = s ? `${focusHTML(s.focus)}<div class="md">${md(s.summary)}</div>`
     : ai.ready ? `<div class="empty">${esc(date)} 还没有日报<br>点右上角「生成日报」${ai.next_daily && ai.next_daily.startsWith(date) ? `，或等 ${esc(ai.next_daily.slice(11))} 自动生成` : ''}</div>`
+    : ai.configured ? `<div class="empty">${aiOffHint()}</div>`
     : `<div class="empty">还没有 AI 日报<br>在 <a href="#/settings">设置</a> 中接入 AI（DeepSeek、通义千问等），即可一键生成日报、周报和月报<br>
       或在 Claude Code 中运行：<div class="cmd"><code id="cmdText">/mcp__dingtalk__daily_summary ${esc(date)}</code>
       <button class="btn btn-sm" id="copyCmd">${icon('copy')}复制</button></div></div>`;
@@ -915,7 +943,7 @@ function renderAIEmpty(st) {
   if (!st || !st.ready) {
     box.innerHTML = `<div class="ai-welcome"><div class="ai-logo">${icon('spark')}</div><h2>AI 对话</h2>
       <p>基于你的钉钉聊天记录、日程和待办，和 AI 一起分析、讨论、处理工作。</p>
-      <p class="muted">需要先在 <a href="#/settings">设置 → AI 助手</a> 中接入模型（DeepSeek、通义千问、Kimi 等）。</p></div>`;
+      ${st && st.configured ? aiOffHint() : '<p class="muted">需要先在 <a href="#/settings">设置 → AI 助手</a> 中接入模型（DeepSeek、通义千问、Kimi 等）。</p>'}</div>`;
     return;
   }
   box.innerHTML = `<div class="ai-welcome"><div class="ai-logo">${icon('spark')}</div><h2>有什么可以帮你？</h2>
@@ -1026,7 +1054,7 @@ function bindComposer(st) {
   });
   pop.addEventListener('mousedown', e => { const it = e.target.closest('[data-i]'); if (it) { e.preventDefault(); insertMention(AC.pop.items[+it.dataset.i]); } });
   $('#aiSend').onclick = () => AC.streaming ? stopAI() : sendAI();
-  if (!st || !st.ready) { input.disabled = true; $('#aiSend').disabled = true; $('#aiImgBtn').disabled = true; input.placeholder = '请先在设置中接入 AI 模型'; }
+  if (!st || !st.ready) { input.disabled = true; $('#aiSend').disabled = true; $('#aiImgBtn').disabled = true; input.placeholder = st && st.configured ? 'AI 助手还没有启用，点上方「立即启用」' : '请先在设置中接入 AI 模型'; }
   else bindImageInput();
   renderAttach();
   $('#aiMsgs').addEventListener('click', e => {
@@ -1055,7 +1083,7 @@ function updateMentionPop() {
   const pop = $('#mentionPop'), mq = mentionQuery();
   if (!mq) { pop.hidden = true; return; }
   const q = mq.q.toLowerCase();
-  const list = S.convs.filter(c => !c.is_notification && !c.is_bot && c.title && (!q || c.title.toLowerCase().includes(q)));
+  const list = S.convs.filter(c => !c.is_notification && !c.is_bot && c.title && titleMatch(c, q));
   list.sort((a, b) => (b.title.toLowerCase().startsWith(q) - a.title.toLowerCase().startsWith(q)) || (b.last_modify - a.last_modify));
   const local = list.slice(0, q ? 6 : 8);
   showMentionItems(local);
@@ -1401,8 +1429,36 @@ async function refreshTodos(status, kind) {
     </div>`;
   const html = groups.filter(([, l]) => l.length).map(([label, l]) =>
     `${label ? `<div class="todo-group-title">${esc(label)} · ${l.length}</div>` : ''}<div class="card">${l.map(todoRow).join('')}</div>`).join('');
+  const sugg = status === 'open' || status === 'due' ? d.todos.filter(t => t.status === 'open' && t.ai_suggest) : [];
+  const nDone = sugg.filter(t => t.ai_suggest === 'done').length, nDrop = sugg.length - nDone;
+  const bulkHTML = sugg.length ? `<div class="card todo-bulk">${icon('spark')}<span>AI 判断有 <b>${sugg.length}</b> 项可以关闭（${[nDone ? `${nDone} 项可能已完成` : '', nDrop ? `${nDrop} 项可能不再需要` : ''].filter(Boolean).join('，')}）</span>
+      <div class="grow"></div><button class="btn btn-sm btn-primary" id="bulkAccept">全部确认</button><button class="btn btn-sm btn-ghost" id="bulkDismiss">全部忽略</button></div>` : '';
+  const openList = d.todos.filter(t => t.status === 'open');
+  const clearHTML = openList.length ? `<div class="todo-clear"><button class="btn btn-sm btn-ghost" id="bulkClear" title="把下面列出的事项全部标记为已完成">${icon('check')}一键清理 ${openList.length} 项</button></div>` : '';
   const list = $('#todoList');
-  list.innerHTML = html || `<div class="card"><div class="empty">${status === 'due' ? '没有逾期或今天到期的事项 🎉' : status === 'open' ? '没有未完成的事项 🎉<br>运行每日总结后，AI 提取的待办和待跟踪事项会出现在这里' : '无'}</div></div>`;
+  list.innerHTML = bulkHTML + clearHTML + (html || `<div class="card"><div class="empty">${status === 'due' ? '没有逾期或今天到期的事项 🎉' : status === 'open' ? '没有未完成的事项 🎉<br>运行每日总结后，AI 提取的待办和待跟踪事项会出现在这里' : '无'}</div></div>`);
+  const bulk = async (accept) => {
+    if (accept && !confirm(`按 AI 的判断关闭这 ${sugg.length} 项？\n${nDone ? `· ${nDone} 项标记为已完成\n` : ''}${nDrop ? `· ${nDrop} 项标记为已放弃\n` : ''}之后可在「已完成」「已放弃」中找回。`)) return;
+    $$('#bulkAccept, #bulkDismiss').forEach(b => { b.disabled = true; });
+    let failed = 0;
+    for (const t of sugg) {
+      try { await api(`/api/agent/todos/${t.id}`, { method: 'PATCH', json: accept ? { status: t.ai_suggest } : { dismiss_ai: true } }); } catch (_) { failed++; }
+    }
+    toast(failed ? `${sugg.length - failed} 项已处理，${failed} 项失败` : accept ? `已关闭 ${sugg.length} 项` : `已忽略 ${sugg.length} 条 AI 建议`);
+    refreshTodos(status, kind); updateTodoBadge();
+  };
+  if (sugg.length) { $('#bulkAccept').onclick = () => bulk(true); $('#bulkDismiss').onclick = () => bulk(false); }
+  if (openList.length) $('#bulkClear').onclick = async () => {
+    if (!confirm(`把列出的 ${openList.length} 项全部标记为已完成？\n之后可在「已完成」中找回。`)) return;
+    $('#bulkClear').disabled = true;
+    let failed = 0;
+    for (let i = 0; i < openList.length; i += 8) {
+      await Promise.all(openList.slice(i, i + 8).map(t =>
+        api(`/api/agent/todos/${t.id}`, { method: 'PATCH', json: { status: 'done' } }).catch(() => { failed++; })));
+    }
+    toast(failed ? `${openList.length - failed} 项已清理，${failed} 项失败` : `已清理 ${openList.length} 项`);
+    refreshTodos(status, kind); updateTodoBadge();
+  };
   list.onclick = async e => {
     const src = e.target.closest('.src');
     if (src) return go(`#/chat/${encodeURIComponent(src.dataset.cid)}`);
@@ -1572,7 +1628,7 @@ async function viewExports(r, alive) {
       <section class="card"><div class="card-head"><h3>导出记录</h3><div class="grow"></div><span class="sub" id="expStatus"></span></div>
         <div id="expList"></div></section>
     </div></div></div>`;
-  const list = () => S.convs.filter(c => (filter === 'all' || c.type === filter) && (!kw || c.title.toLowerCase().includes(kw)));
+  const list = () => S.convs.filter(c => (filter === 'all' || c.type === filter) && titleMatch(c, kw.toLowerCase()));
   const drawPick = () => {
     $('#pList').innerHTML = list().slice(0, 500).map(c => `<label class="pick"><input type="checkbox" data-cid="${esc(c.cid)}" ${sel.has(c.cid) ? 'checked' : ''}>
       ${convAvatar(c, 'xs')}<span class="nm">${esc(c.title)}</span><span class="muted" style="font-size:11px">${shortTime(c.last_message ? c.last_message.time : c.last_modify)}</span></label>`).join('') || '<div class="empty">无</div>';
@@ -1613,6 +1669,21 @@ async function viewExports(r, alive) {
   drawPick(); drawExports();
 }
 
+// Shown where AI is needed but has been filled in and left switched off.
+function aiOffHint() {
+  return `<div class="ai-off">${icon('spark')}<span>AI 助手已经配置好了，但还没有启用</span>
+    <button class="btn btn-sm btn-primary" onclick="enableAI(this)">立即启用</button></div>`;
+}
+async function enableAI(btn) {
+  if (btn) btn.disabled = true;
+  try {
+    await api('/api/ai/settings', { method: 'PUT', json: { enabled: true } });
+    S.ai = await api('/api/ai/status');
+    toast('AI 助手已启用');
+    render();
+  } catch (e) { toast(e.message, 4000); if (btn) btn.disabled = false; }
+}
+
 // =============================================================== SETTINGS
 const INTERVALS = [[0, '关闭'], [5, '5 分钟'], [10, '10 分钟'], [15, '15 分钟'], [30, '30 分钟'], [60, '1 小时'], [120, '2 小时'], [240, '4 小时']];
 function intervalLabel(m) {
@@ -1626,7 +1697,8 @@ const AI_PRESETS = [
   ['deepseek', 'DeepSeek', 'https://api.deepseek.com/v1', '例如 deepseek-chat'],
   ['qwen', '通义千问（阿里云百炼）', 'https://dashscope.aliyuncs.com/compatible-mode/v1', '例如 qwen-plus'],
   ['kimi', 'Kimi（月之暗面）', 'https://api.moonshot.cn/v1', '填写 Kimi 控制台中的模型名'],
-  ['zhipu', '智谱 GLM', 'https://open.bigmodel.cn/api/paas/v4', '填写智谱控制台中的模型名'],
+  ['zhipu', '智谱 GLM（按量计费）', 'https://open.bigmodel.cn/api/paas/v4', '填写智谱控制台中的模型名'],
+  ['zhipu-coding', '智谱 GLM Coding Plan（编程套餐）', 'https://open.bigmodel.cn/api/coding/paas/v4', '填写套餐包含的模型名'],
   ['openai', 'OpenAI', 'https://api.openai.com/v1', '填写模型名'],
   ['ollama', 'Ollama（本机，数据不出电脑）', 'http://localhost:11434/v1', '本地已下载的模型，例如 qwen2.5:14b'],
 ];
@@ -1644,13 +1716,16 @@ function aiSettingsCard(a, st) {
       <label class="switch" title="启用后可在工作台一键生成日报、周报和月报"><input type="checkbox" id="aiEnabled" ${a.enabled ? 'checked' : ''}><i></i><span>${a.enabled ? '已启用' : '未启用'}</span></label></div>
     <div class="card-body">
       <div class="set-hint" style="margin-top:0">接入任何兼容 OpenAI 接口的大模型，每天自动整理日报、周报、月报，提取待办和待跟踪事项，判断事项进展，并安排第二天的工作。</div>
+      ${!a.enabled && a.base_url && a.model ? `<div style="margin-top:12px">${aiOffHint()}</div>` : ''}
       <div class="ai-form">
         <label>服务商</label>
         <select class="input" id="aiPreset">${AI_PRESETS.map(p => `<option value="${p[0]}" ${p[0] === preset ? 'selected' : ''}>${esc(p[1])}</option>`).join('')}</select>
         <label>接口地址</label>
         <input class="input" id="aiBase" value="${esc(a.base_url)}" placeholder="https://.../v1" autocomplete="off">
         <label>模型</label>
-        <input class="input" id="aiModel" value="${esc(a.model)}" placeholder="${esc(hint)}" autocomplete="off">
+        <div><div class="ai-key"><input class="input" id="aiModel" value="${esc(a.model)}" placeholder="${esc(hint)}" autocomplete="off">
+          <button class="btn btn-ghost btn-sm" id="aiFetchModels" title="从服务商读取可用模型">获取模型</button></div>
+          <div class="ai-models" id="aiModels"></div></div>
         <label>API Key</label>
         <div class="ai-key"><input class="input" id="aiKey" type="password" autocomplete="new-password"
           placeholder="${a.key_from_env ? '已通过环境变量 DINGTALK_AI_API_KEY 提供' : a.has_key ? `已保存 ${esc(a.api_key)}，留空则不修改` : '本地 Ollama 可留空'}">
@@ -1727,14 +1802,50 @@ function bindAISettings() {
     if (p && p[2]) $('#aiBase').value = p[2];
     $('#aiModel').placeholder = p ? p[3] : '模型名';
     $('#aiModel').focus();
+    $('#aiBase').onchange();
   };
   $('#aiBase').oninput = e => { $('#aiPreset').value = aiPresetOf(e.target.value.trim()); };
-  const save = async (extra = {}) => {
+  // Model list: fetched quietly when the address or key changes, loudly on click.
+  let modelsSeq = 0, modelsFor = '';
+  const fetchModels = async quiet => {
+    const v = aiFormValues(), box = $('#aiModels');
+    if (!v.base_url) { if (!quiet) toast('请先填写接口地址'); return; }
+    const sig = v.base_url + '\n' + v.api_key;
+    if (quiet && sig === modelsFor) return;
+    modelsFor = sig;
+    const seq = ++modelsSeq;
+    if (!quiet) box.innerHTML = '<span class="muted">正在获取模型列表…</span>';
+    let r;
+    try { r = await api('/api/ai/models', { method: 'POST', json: v }); } catch (e) { r = { ok: false, error: e.message }; }
+    if (seq !== modelsSeq || !document.body.contains(box)) return;
+    if (!r.ok) {
+      box.innerHTML = quiet ? '' : `<span style="color:var(--danger)">✗ ${esc(r.error)}</span>`;
+      if (!quiet) modelsFor = '';
+      return;
+    }
+    const cur = $('#aiModel').value.trim();
+    box.innerHTML = `<select class="input" id="aiModelPick"><option value="">检测到 ${r.models.length} 个模型，点此选择…</option>
+      ${r.models.map(m => `<option value="${esc(m)}" ${m === cur ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select>
+      ${cur && !r.models.includes(cur) ? '<span class="muted">当前模型不在列表中，确认名称是否正确</span>' : ''}`;
+    $('#aiModelPick').onchange = e => { if (e.target.value) { $('#aiModel').value = e.target.value; box.querySelector('.muted')?.remove(); } };
+  };
+  $('#aiFetchModels').onclick = () => { modelsFor = ''; fetchModels(false); };
+  $('#aiBase').onchange = () => fetchModels(true);
+  $('#aiKey').onchange = () => fetchModels(true);
+  if ($('#aiBase').value.trim()) fetchModels(true);
+  // Filling in the connection and pressing 保存 means "use it": switch it on
+  // too, unless the switch itself is what changed.
+  let connEdited = false;
+  ['#aiPreset', '#aiBase', '#aiModel', '#aiKey', '#aiModels'].forEach(s => $(s).addEventListener('change', () => { connEdited = true; }));
+  const save = async (extra = {}, fromSwitch = false) => {
     const v = { ...aiFormValues(), ...extra };
+    let autoOn = false;
+    if (!fromSwitch && !v.enabled && connEdited && v.base_url && v.model) { v.enabled = autoOn = true; }
     if (v.enabled && (!v.base_url || !v.model)) { toast('请填写接口地址和模型'); return false; }
     try {
       await api('/api/ai/settings', { method: 'PUT', json: v });
-      toast('AI 设置已保存');
+      if (autoOn || (fromSwitch && v.enabled)) S.ai = await api('/api/ai/status').catch(() => S.ai);
+      toast(autoOn ? 'AI 设置已保存，并已启用（可随时用右上角开关关闭）' : 'AI 设置已保存', autoOn ? 4000 : undefined);
       render();
       return true;
     } catch (e) { toast(e.message, 4000); return false; }
@@ -1748,7 +1859,7 @@ function bindAISettings() {
       toast('已恢复默认，点击保存后生效');
     };
   });
-  $('#aiEnabled').onchange = () => save();
+  $('#aiEnabled').onchange = () => save({}, true);
   const clear = $('#aiClearKey');
   if (clear) clear.onclick = () => confirm('清除已保存的 API Key？') && save({ clear_key: true, api_key: '' });
   $('#aiTest').onclick = async () => {
@@ -1760,6 +1871,12 @@ function bindAISettings() {
       const r = await api('/api/ai/test', { method: 'POST', json: v });
       out.textContent = r.ok ? `✓ 连接成功（${(r.ms / 1000).toFixed(1)} 秒）：${r.reply}` : `✗ ${r.error}`;
       out.style.color = r.ok ? 'var(--success)' : 'var(--danger)';
+      if (r.ok && !$('#aiEnabled').checked) {
+        const b = document.createElement('button');
+        b.className = 'btn btn-sm btn-primary'; b.style.marginLeft = '8px'; b.textContent = '保存并启用';
+        b.onclick = () => save({ enabled: true });
+        out.append(b);
+      }
     } catch (e) { out.textContent = '✗ ' + e.message; out.style.color = 'var(--danger)'; }
     btn.disabled = false;
   };

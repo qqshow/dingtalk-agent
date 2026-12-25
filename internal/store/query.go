@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/qqshow/dingtalk-agent/internal/pinyin"
 )
 
 // ConversationList filters cached conversations; keyword matches title or cid.
@@ -14,7 +16,7 @@ func (s *Snapshot) ConversationList(keyword, typ string, limit, offset int) (int
 		if typ != "" && c.Type != typ {
 			continue
 		}
-		if kw != "" && !strings.Contains(strings.ToLower(c.Title), kw) && !strings.Contains(c.CID, kw) {
+		if kw != "" && !strings.Contains(strings.ToLower(c.Title), kw) && !strings.Contains(c.CID, kw) && !pinyin.Matches(c.Title, kw) {
 			continue
 		}
 		hits = append(hits, c)

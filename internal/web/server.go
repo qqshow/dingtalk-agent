@@ -23,6 +23,7 @@ import (
 	"github.com/qqshow/dingtalk-agent/internal/chat"
 	"github.com/qqshow/dingtalk-agent/internal/config"
 	"github.com/qqshow/dingtalk-agent/internal/export"
+	"github.com/qqshow/dingtalk-agent/internal/pinyin"
 	"github.com/qqshow/dingtalk-agent/internal/store"
 	"github.com/qqshow/dingtalk-agent/internal/syncer"
 	"github.com/qqshow/dingtalk-agent/internal/update"
@@ -95,6 +96,7 @@ func (s *Server) routes(mcp http.Handler) {
 	m.HandleFunc("GET /api/ai/settings", s.apiAIGetSettings)
 	m.HandleFunc("PUT /api/ai/settings", s.apiAIPutSettings)
 	m.HandleFunc("POST /api/ai/test", s.apiAITest)
+	m.HandleFunc("POST /api/ai/models", s.apiAIModels)
 	m.HandleFunc("POST /api/ai/run", s.apiAIRun)
 	m.HandleFunc("GET /api/ai/status", s.apiAIStatus)
 	m.HandleFunc("GET /api/year-review", s.apiYearReview)
@@ -319,11 +321,12 @@ func (s *Server) apiConversations(w http.ResponseWriter, r *http.Request) {
 	type convOut struct {
 		*store.Conversation
 		Last *store.LastMsg `json:"last_message,omitempty"`
+		PY   []string       `json:"py,omitempty"` // per-character pinyin for letter search
 	}
 	last := snap.LastMessages()
 	out := make([]convOut, len(list))
 	for i, c := range list {
-		out[i] = convOut{Conversation: c}
+		out[i] = convOut{Conversation: c, PY: pinyin.Syllables(c.Title)}
 		if lm, ok := last[c.CID]; ok {
 			out[i].Last = &lm
 		}
