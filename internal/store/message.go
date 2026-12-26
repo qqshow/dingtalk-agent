@@ -162,7 +162,7 @@ func (s *Snapshot) parseMessage(mid int64, cid string, sender, created, ct int64
 
 	m := &Message{
 		ID: mid, CID: cid, SenderID: sender, ContentType: ct,
-		Text: cleanText(text), CreatedAt: created, CreatedAtStr: FormatTS(created),
+		Text: cleanText(appLinks.ReplaceAllStringFunc(text, appLinkLabel)), CreatedAt: created, CreatedAtStr: FormatTS(created),
 		RecallStatus: recall, AtIDs: map[string]string{}, Card: card,
 	}
 	if n, ok := ContentTypeNames[ct]; ok {
@@ -283,6 +283,19 @@ func cardExt(content map[string]any) map[string]any {
 		}
 	}
 	return firstAttachmentExt(content)
+}
+
+// appLinks matches markdown links whose target is not a web address, such as
+// [公司2027年元旦放假通知](dingtalk://dingtalkclient/action/openapp?...) or
+// dtmd:// actions. They only work inside DingTalk, so only the label is kept.
+var appLinks = regexp.MustCompile(`\[((?:[^\[\]\n]|\[[^\[\]\n]*\])*)\]\(([a-zA-Z][a-zA-Z0-9+.-]*):[^)\s]*\)`)
+
+func appLinkLabel(link string) string {
+	m := appLinks.FindStringSubmatch(link)
+	if s := strings.ToLower(m[2]); s == "http" || s == "https" || s == "mailto" {
+		return link
+	}
+	return m[1]
 }
 
 // cleanMarkdown drops the footer lines DingTalk adds to card markdown.

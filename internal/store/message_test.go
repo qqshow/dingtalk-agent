@@ -136,3 +136,18 @@ func TestParseInteractiveCardMarkdown(t *testing.T) {
 		t.Errorf("text message has card_data")
 	}
 }
+
+func TestAppLinksKeepLabel(t *testing.T) {
+	s := &Snapshot{}
+	md := "#### 昨天收到的1篇公告还未阅读，赶紧去看看吧\n" +
+		"[公司2027年元旦放假通知](dingtalk://dingtalkclient/action/openapp?redirect_url=https%3A%2F%2Fapp.dingtalk.com%2Fblackboard%23%2Fdetail%2F817f)\n" +
+		"[查看详情](https://example.com/a?b=1) [回复](dtmd://dingtalkclient/sendMessage?content=%E5%A5%BD)" +
+		"\n表格：[生态-[POC]项目[695]](dingtalk://dingtalkclient/page/link?url=x)"
+	ext, _ := json.Marshal(map[string]any{"markdown": md})
+	raw, _ := json.Marshal(map[string]any{"attachments": []any{map[string]any{"extension": string(ext)}}})
+	m := s.parseMessage(1, "c", 2, 0, CTRichText, string(raw), 0, "", "", false)
+	want := "#### 昨天收到的1篇公告还未阅读，赶紧去看看吧\n公司2027年元旦放假通知\n[查看详情](https://example.com/a?b=1) 回复\n表格：生态-[POC]项目[695]"
+	if m.Text != want {
+		t.Errorf("text = %q\nwant  %q", m.Text, want)
+	}
+}
