@@ -550,6 +550,13 @@ details.weekly[open] .weekly-chev { transform: rotate(90deg); }
 .uc-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
 .uc-note { font-size: 12px; color: var(--text-2); margin-top: 10px; line-height: 1.6; overflow-wrap: anywhere; }
 .uc-note.error { color: var(--danger); }
+.update-card { width: 400px; }
+.uc-head .tag { margin-left: 4px; font-weight: normal; }
+.uc-notes { margin-top: 10px; max-height: 260px; overflow: auto; font-size: 13px; line-height: 1.6; padding: 8px 10px; border-radius: 8px; background: var(--surface-2); }
+.uc-notes > :first-child { margin-top: 0; }
+.uc-notes > :last-child { margin-bottom: 0; }
+.uc-notes h1, .uc-notes h2, .uc-notes h3 { font-size: 13px; margin: 8px 0 4px; }
+.uc-notes ul { padding-left: 18px; margin: 4px 0; }
 .uc-progress { height: 6px; border-radius: 3px; background: var(--surface-2); margin-top: 12px; overflow: hidden; }
 .uc-progress i { display: block; height: 100%; background: var(--primary); border-radius: 3px; transition: width .3s; }
 

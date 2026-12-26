@@ -213,6 +213,7 @@ var (
 	runOnce   sync.Once
 	quitOnce  sync.Once
 	noWebView atomic.Bool
+	running   atomic.Bool // Run was called: there is a window and tray icon to remove
 )
 
 // Run shows the window and the tray icon and blocks until Quit is called or
@@ -221,6 +222,7 @@ var (
 // only the tray icon is shown.
 func Run(o Options) {
 	runOnce.Do(func() {
+		running.Store(true)
 		opts = o
 		setDPIAware()
 		loadState()
@@ -252,7 +254,11 @@ func Show() {
 }
 
 // Quit closes the window and removes the tray icon; Run returns afterwards.
+// Without a window (-no-window, or not started yet) there is nothing to do.
 func Quit() {
+	if !running.Load() {
+		return
+	}
 	quitOnce.Do(func() {
 		quitWindow()
 		systray.Quit()

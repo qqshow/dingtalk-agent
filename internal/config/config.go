@@ -35,6 +35,8 @@ type Config struct {
 	intervalChanged bool   // SyncInterval was changed at runtime → persist it
 	aiChanged       bool   // AI settings were changed at runtime → persist them
 	autoUpdate      bool   // check GitHub for new releases
+	updateBeta      bool   // also offer pre-releases
+	updateSkip      string // version not to offer (rolled back from)
 	updateChanged   bool
 	notify          NotifyConfig
 	notifyChanged   bool
@@ -50,6 +52,8 @@ type persisted struct {
 	SyncIntervalMinutes *int              `json:"sync_interval_minutes,omitempty"`
 	AI                  *AIConfig         `json:"ai,omitempty"`
 	AutoUpdateCheck     *bool             `json:"auto_update_check,omitempty"`
+	UpdateBeta          bool              `json:"update_beta,omitempty"`
+	UpdateSkip          string            `json:"update_skip,omitempty"`
 	Notify              *NotifyConfig     `json:"notify,omitempty"`
 	AccountNames        map[string]string `json:"account_names,omitempty"`
 }
@@ -166,6 +170,36 @@ func (c *Config) AutoUpdateCheck() bool {
 func (c *Config) SetAutoUpdateCheck(on bool) error {
 	c.mu.Lock()
 	c.autoUpdate, c.updateChanged = on, true
+	c.mu.Unlock()
+	return c.save()
+}
+
+// UpdateBeta reports whether pre-releases (测试版) are offered as updates.
+func (c *Config) UpdateBeta() bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.updateBeta
+}
+
+// SetUpdateBeta joins or leaves the pre-release channel and persists it.
+func (c *Config) SetUpdateBeta(on bool) error {
+	c.mu.Lock()
+	c.updateBeta, c.updateChanged = on, true
+	c.mu.Unlock()
+	return c.save()
+}
+
+// UpdateSkip is a version not to offer, e.g. the one the user rolled back from.
+func (c *Config) UpdateSkip() string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.updateSkip
+}
+
+// SetUpdateSkip sets (or clears, with "") the version not to offer.
+func (c *Config) SetUpdateSkip(v string) error {
+	c.mu.Lock()
+	c.updateSkip, c.updateChanged = v, true
 	c.mu.Unlock()
 	return c.save()
 }
@@ -325,6 +359,7 @@ func Load(o Overrides) (*Config, error) {
 	if p.AutoUpdateCheck != nil {
 		c.autoUpdate = *p.AutoUpdateCheck
 	}
+	c.updateBeta, c.updateSkip = p.UpdateBeta, p.UpdateSkip
 	if p.Notify != nil {
 		if n, err := p.Notify.Normalize(); err == nil {
 			c.notify = n
@@ -361,7 +396,7 @@ func (c *Config) save() error {
 	p := persisted{UID: c.uid, DingTalkDir: c.dingTalkDir, AccountNames: c.accountNames}
 	changed, minutes := c.intervalChanged, int(c.SyncInterval/time.Minute)
 	aiChanged, ai := c.aiChanged, c.ai
-	updChanged, upd := c.updateChanged, c.autoUpdate
+	updChanged, upd, beta, skip := c.updateChanged, c.autoUpdate, c.updateBeta, c.updateSkip
 	notifyChanged, notify := c.notifyChanged, c.notify
 	c.mu.RUnlock()
 	// Preserve fields we do not manage here.
@@ -370,6 +405,7 @@ func (c *Config) save() error {
 		if json.Unmarshal(b, &old) == nil {
 			p.Host, p.Port, p.SyncIntervalMinutes, p.AI = old.Host, old.Port, old.SyncIntervalMinutes, old.AI
 			p.AutoUpdateCheck, p.Notify = old.AutoUpdateCheck, old.Notify
+			p.UpdateBeta, p.UpdateSkip = old.UpdateBeta, old.UpdateSkip
 		}
 	}
 	if changed {
@@ -380,6 +416,7 @@ func (c *Config) save() error {
 	}
 	if updChanged {
 		p.AutoUpdateCheck = &upd
+		p.UpdateBeta, p.UpdateSkip = beta, skip
 	}
 	if notifyChanged {
 		p.Notify = &notify

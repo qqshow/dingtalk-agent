@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -95,6 +96,7 @@ var (
 	opts     Options
 	runOnce  sync.Once
 	quitOnce sync.Once
+	running  atomic.Bool // Run was called: there is an app to quit
 )
 
 // Run shows the window and the menu bar icon and blocks until Quit is
@@ -102,6 +104,7 @@ var (
 // main goroutine.
 func Run(o Options) {
 	runOnce.Do(func() {
+		running.Store(true)
 		opts = o
 		loadState()
 		dark, bg := startTheme()
@@ -122,7 +125,12 @@ func Show() { cocoaShow() }
 
 // Quit closes the window and removes the menu bar icon; Run returns, or the
 // process exits when the user asked to quit.
-func Quit() { quitOnce.Do(cocoaQuit) }
+// Without a window (-no-window) there is nothing to do.
+func Quit() {
+	if running.Load() {
+		quitOnce.Do(cocoaQuit)
+	}
+}
 
 //export goQuitRequested
 func goQuitRequested() {

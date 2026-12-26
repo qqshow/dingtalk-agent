@@ -4,7 +4,11 @@
 // Flow: Check → (user confirms) → Apply: download the platform archive and
 // SHA256SUMS.txt, verify the checksum, extract the program next to the
 // current one, make sure it runs, swap the files (the old one is kept as
-// <exe>.old until the next start), then the caller restarts the process.
+// <exe>.old, so the user can roll back), then the caller restarts the process.
+//
+// Channels: by default only final releases are offered (GitHub's "latest"
+// release skips pre-releases). With Beta on, pre-releases (v1.2.3-beta.1)
+// are offered too, whichever is newest.
 package update
 
 import (
@@ -44,6 +48,7 @@ func (u *Updater) Schedule(ctx context.Context, enabled func() bool) {
 	if !IsRelease(u.Current) {
 		return // development builds are never prompted
 	}
+	go u.RefreshPrevious(ctx)
 	go func() {
 		t := time.NewTimer(30 * time.Second)
 		defer t.Stop()
@@ -132,21 +137,57 @@ func parseVersion(v string) (semver, bool) {
 func Newer(latest, current string) bool {
 	l, ok1 := parseVersion(latest)
 	c, ok2 := parseVersion(current)
-	if !ok1 || !ok2 {
-		return false
-	}
-	if l.major != c.major {
-		return l.major > c.major
-	}
-	if l.minor != c.minor {
-		return l.minor > c.minor
-	}
-	if l.patch != c.patch {
-		return l.patch > c.patch
-	}
-	// 1.2.0 > 1.2.0-dev; prerelease ordering beyond that does not matter here.
-	return l.pre == "" && c.pre != ""
+	return ok1 && ok2 && compare(l, c) > 0
 }
+
+// compare orders versions by semver rules: 1.2.0-beta.1 < 1.2.0-beta.2 <
+// 1.2.0-rc.1 < 1.2.0.
+func compare(a, b semver) int {
+	for _, d := range []int{a.major - b.major, a.minor - b.minor, a.patch - b.patch} {
+		if d != 0 {
+			return sign(d)
+		}
+	}
+	switch {
+	case a.pre == b.pre:
+		return 0
+	case a.pre == "":
+		return 1
+	case b.pre == "":
+		return -1
+	}
+	ap, bp := strings.Split(a.pre, "."), strings.Split(b.pre, ".")
+	for i := 0; i < len(ap) && i < len(bp); i++ {
+		an, aerr := strconv.Atoi(ap[i])
+		bn, berr := strconv.Atoi(bp[i])
+		switch {
+		case aerr == nil && berr == nil:
+			if an != bn {
+				return sign(an - bn)
+			}
+		case aerr == nil: // numeric identifiers sort before alphanumeric ones
+			return -1
+		case berr == nil:
+			return 1
+		case ap[i] != bp[i]:
+			return strings.Compare(ap[i], bp[i])
+		}
+	}
+	return sign(len(ap) - len(bp))
+}
+
+func sign(n int) int {
+	switch {
+	case n > 0:
+		return 1
+	case n < 0:
+		return -1
+	}
+	return 0
+}
+
+// IsPrerelease reports whether v is a pre-release such as 1.2.0-beta.1.
+func IsPrerelease(v string) bool { s, ok := parseVersion(v); return ok && s.pre != "" }
 
 // IsRelease reports whether v is a release version (x.y.z, optionally with a
 // prerelease suffix) rather than a development build.
@@ -185,6 +226,10 @@ type Status struct {
 	Total      int64    `json:"total"`
 	ApplyError string   `json:"apply_error,omitempty"`
 	Restarting bool     `json:"restarting"`
+	Beta       bool     `json:"beta"`               // pre-releases are offered
+	Skipped    string   `json:"skipped,omitempty"`  // version not offered (rolled back from)
+	Previous   string   `json:"previous,omitempty"` // version kept for rolling back
+	RollingTo  string   `json:"rolling_to,omitempty"`
 }
 
 // Updater checks for and applies updates. It is safe for concurrent use.
@@ -198,9 +243,19 @@ type Updater struct {
 	// Verify checks the extracted program before it is swapped in
 	// (default: run "<bin> version" and compare). Tests override it.
 	Verify func(ctx context.Context, bin, want string) error
+	// VersionOf reports the version of a program file (default: run
+	// "<bin> version"). Used for the copy kept for rolling back.
+	VersionOf func(ctx context.Context, bin string) (string, error)
+	// Beta reports whether pre-releases are offered; Skip is a version not to
+	// offer (the one rolled back from). Both may be nil.
+	Beta func() bool
+	Skip func() string
 
-	mu sync.Mutex
-	st Status
+	mu   sync.Mutex
+	st   Status
+	prev struct {
+		key, version string // key: path, size and mtime of the kept copy
+	}
 }
 
 func New(current string) *Updater {
@@ -218,7 +273,21 @@ func (u *Updater) Status() Status {
 	defer u.mu.Unlock()
 	s := u.st
 	s.Supported, s.Reason = u.supported()
+	s.Beta, s.Skipped = u.beta(), u.skip()
+	if s.Latest != nil {
+		s.Available = Newer(s.Latest.Version(), u.Current) && s.Latest.Version() != s.Skipped
+	}
+	s.Previous = u.prev.version
 	return s
+}
+
+func (u *Updater) beta() bool { return u.Beta != nil && u.Beta() }
+
+func (u *Updater) skip() string {
+	if u.Skip == nil {
+		return ""
+	}
+	return strings.TrimPrefix(strings.TrimSpace(u.Skip()), "v")
 }
 
 func (u *Updater) set(f func(*Status)) {
@@ -299,12 +368,14 @@ func (u *Updater) Check(ctx context.Context) (Status, error) {
 		}
 		s.CheckError = ""
 		s.Latest = rel
-		s.Available = Newer(rel.Version(), u.Current)
 	})
 	return u.Status(), err
 }
 
 func (u *Updater) latest(ctx context.Context) (*Release, error) {
+	if u.beta() {
+		return u.newest(ctx)
+	}
 	resp, err := u.get(ctx, u.API+"/releases/latest")
 	if err != nil {
 		return nil, err
@@ -319,6 +390,37 @@ func (u *Updater) latest(ctx context.Context) (*Release, error) {
 	}
 	rel.Notes = trimNotes(rel.Notes)
 	return &rel, nil
+}
+
+// newest picks the highest version among recent releases, pre-releases
+// included (the beta channel).
+func (u *Updater) newest(ctx context.Context) (*Release, error) {
+	resp, err := u.get(ctx, u.API+"/releases?per_page=30")
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	var list []Release
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(&list); err != nil {
+		return nil, fmt.Errorf("解析版本信息失败: %w", err)
+	}
+	var best *Release
+	var bestV semver
+	for i := range list {
+		r := &list[i]
+		v, ok := parseVersion(r.Tag)
+		if r.Draft || !ok {
+			continue
+		}
+		if best == nil || compare(v, bestV) > 0 {
+			best, bestV = r, v
+		}
+	}
+	if best == nil {
+		return nil, errors.New("没有找到已发布的版本")
+	}
+	best.Notes = trimNotes(best.Notes)
+	return best, nil
 }
 
 func trimNotes(s string) string {
@@ -340,7 +442,7 @@ func (u *Updater) Apply(ctx context.Context) (err error) {
 		return errors.New("正在升级中")
 	}
 	rel := u.st.Latest
-	if rel == nil || !u.st.Available {
+	if rel == nil || !Newer(rel.Version(), u.Current) {
 		u.mu.Unlock()
 		return errors.New("没有可用的新版本，请先检查更新")
 	}
@@ -657,9 +759,9 @@ func removeRetry(path string) {
 	}
 }
 
-// CleanupOld removes files left by a previous update: the old version
-// (<exe>.old, whose process may still be exiting) and an interrupted
-// download (<exe>.new).
+// CleanupOld removes files left by an interrupted update or rollback
+// (<exe>.new, <exe>.rollback). The previous version (<exe>.old) is kept so
+// the user can roll back; the next update replaces it.
 func CleanupOld() {
 	exe, err := os.Executable()
 	if err != nil {
@@ -669,9 +771,9 @@ func CleanupOld() {
 		exe = real
 	}
 	if bundle := appBundle(exe); bundle != "" {
-		go os.RemoveAll(bundle + ".old")
+		go os.RemoveAll(bundle + ".rollback")
 	}
-	for _, p := range []string{exe + ".old", exe + ".new"} {
+	for _, p := range []string{exe + ".new", exe + ".rollback"} {
 		if _, err := os.Stat(p); err != nil {
 			continue
 		}

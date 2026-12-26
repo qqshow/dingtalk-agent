@@ -52,6 +52,39 @@ func (s *Server) apiUpdateApply(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 202, map[string]any{"status": s.upd.Status()})
 }
 
+// apiUpdateRollback puts the previous version back and restarts. The version
+// rolled back from is skipped, so it is not offered again until a newer one.
+func (s *Server) apiUpdateRollback(w http.ResponseWriter, r *http.Request) {
+	st := s.upd.Status()
+	switch {
+	case !st.Supported:
+		writeErr(w, 400, errText(st.Reason))
+		return
+	case st.Applying || st.Restarting:
+		writeErr(w, http.StatusConflict, errText("正在升级或回退中"))
+		return
+	}
+	from := s.a.Version
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cancel()
+		to, err := s.upd.Rollback(ctx)
+		if err != nil {
+			slog.Error("rollback failed", "err", err)
+			return
+		}
+		if err := s.a.Cfg.SetUpdateSkip(from); err != nil {
+			slog.Warn("remember skipped version", "err", err)
+		}
+		slog.Info("rolled back, restarting", "from", from, "to", to)
+		time.Sleep(800 * time.Millisecond)
+		if s.restart != nil {
+			s.restart()
+		}
+	}()
+	writeJSON(w, 202, map[string]any{"status": s.upd.Status()})
+}
+
 type errText string
 
 func (e errText) Error() string { return string(e) }

@@ -93,6 +93,7 @@ func (s *Server) routes(mcp http.Handler) {
 	m.HandleFunc("GET /api/update/status", s.apiUpdateStatus)
 	m.HandleFunc("POST /api/update/check", s.apiUpdateCheck)
 	m.HandleFunc("POST /api/update/apply", s.apiUpdateApply)
+	m.HandleFunc("POST /api/update/rollback", s.apiUpdateRollback)
 	m.HandleFunc("GET /api/ai/settings", s.apiAIGetSettings)
 	m.HandleFunc("PUT /api/ai/settings", s.apiAIPutSettings)
 	m.HandleFunc("POST /api/ai/test", s.apiAITest)
@@ -410,6 +411,7 @@ func (s *Server) settings(r *http.Request) map[string]any {
 	return map[string]any{
 		"sync_interval_minutes": int(cfg.Interval() / time.Minute),
 		"auto_update_check":     cfg.AutoUpdateCheck(),
+		"update_beta":           cfg.UpdateBeta(),
 		"notify":                cfg.Notify(),
 		"notify_native":         s.a.Notifier.Show != nil,
 		"sync":                  s.a.Syncer.State(),
@@ -430,6 +432,8 @@ func (s *Server) apiPutSettings(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		SyncIntervalMinutes *int                 `json:"sync_interval_minutes"`
 		AutoUpdateCheck     *bool                `json:"auto_update_check"`
+		UpdateBeta          *bool                `json:"update_beta"`
+		UpdateSkip          *string              `json:"update_skip"`
 		Notify              *config.NotifyConfig `json:"notify"`
 	}
 	if err := decodeBody(r, &body); err != nil {
@@ -444,6 +448,18 @@ func (s *Server) apiPutSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.AutoUpdateCheck != nil {
 		if err := s.a.Cfg.SetAutoUpdateCheck(*body.AutoUpdateCheck); err != nil {
+			writeErr(w, 500, err)
+			return
+		}
+	}
+	if body.UpdateBeta != nil {
+		if err := s.a.Cfg.SetUpdateBeta(*body.UpdateBeta); err != nil {
+			writeErr(w, 500, err)
+			return
+		}
+	}
+	if body.UpdateSkip != nil {
+		if err := s.a.Cfg.SetUpdateSkip(strings.TrimSpace(*body.UpdateSkip)); err != nil {
 			writeErr(w, 500, err)
 			return
 		}

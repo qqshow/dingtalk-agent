@@ -243,6 +243,7 @@ func serve(ctx context.Context, a *app.App, ln net.Listener, ready chan struct{}
 	m := mcp.New(a)
 	runner := ai.New(a)
 	upd := update.New(version)
+	upd.Beta, upd.Skip = cfg.UpdateBeta, cfg.UpdateSkip
 	restartCh := make(chan struct{}, 1)
 	restart := func() {
 		select {

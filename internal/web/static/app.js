@@ -1887,11 +1887,30 @@ function bindAISettings() {
   };
 }
 
+function prevRowHTML() {
+  const p = U.st && U.st.previous;
+  if (!p || !(U.st && U.st.supported)) return '';
+  return `<div class="set-row"><div class="set-k">回退</div><div class="set-v">上一个版本 v${esc(p)}，新版本有问题时可以一键换回去</div>
+    <button class="btn btn-sm" id="updRollback">回退到 v${esc(p)}</button></div>`;
+}
+
+async function rollbackUpdate() {
+  const p = U.st && U.st.previous; if (!p) return;
+  if (!confirm(`回退到 v${p}？\n\n程序会换回上一个版本并重启，你的数据和设置不受影响。当前版本 ${U.st.current} 会保留，之后不再提示它，有更新的版本时再提示。`)) return;
+  U.mode = 'rollback';
+  showUpdateCard('rollback');
+  try { U.st = (await api('/api/update/rollback', { method: 'POST' })).status; }
+  catch (e) { updateProgress({ apply_error: e.message }); return; }
+  pollUpdate(p, Date.now());
+}
+
 function updateInfoText() {
   const u = U.st;
   if (!u) return '';
   if (u.check_error) return `<span style="color:var(--danger)">${esc(u.check_error)}</span>`;
-  if (u.available && u.latest) return `<span style="color:var(--primary)">有新版本 ${esc(u.latest.tag_name)}</span>`;
+  if (u.available && u.latest) return `<span style="color:var(--primary)">有新${u.latest.prerelease ? '测试' : ''}版本 ${esc(u.latest.tag_name)}</span>`;
+  if (u.skipped && u.latest && u.latest.tag_name.replace(/^v/, '') === u.skipped)
+    return `已跳过 ${esc(u.latest.tag_name)}（回退前的版本） · <a href="#" id="updUnskip">恢复提醒</a>`;
   if (!u.supported && u.reason) return esc(u.reason);
   if (u.checked_at) return `已是最新版本 · ${esc(u.checked_at.slice(5, 16))} 检查`;
   return '';
@@ -2019,6 +2038,9 @@ async function viewSettings(r, alive) {
           `<button class="btn btn-sm" id="updCheck">${icon('sync')}检查更新</button>`)}
         ${row('自动检查更新', `<label class="switch"><input type="checkbox" id="updAuto" ${st.auto_update_check ? 'checked' : ''}><i></i>
           <span>启动时和每 12 小时检查一次 GitHub 上的新版本</span></label>`)}
+        ${row('测试版', `<label class="switch"><input type="checkbox" id="updBeta" ${st.update_beta ? 'checked' : ''}><i></i>
+          <span>抢先收到测试版，帮忙验证新功能和修复；可能不够稳定，关闭后等正式版发布再升级</span></label>`)}
+        <div id="updPrevRow">${prevRowHTML()}</div>
         ${row('钉钉数据目录', `<code>${esc(st.dingtalk_dir)}</code>`)}
         ${row('本地数据目录', `<code>${esc(st.data_dir)}</code>`, copyBtn(st.data_dir))}
       </div></div></section>
@@ -2042,8 +2064,24 @@ async function viewSettings(r, alive) {
     const st = await loadUpdate(true);
     b.disabled = false;
     $('#updInfo').innerHTML = updateInfoText();
+    if ($('#updPrevRow')) $('#updPrevRow').innerHTML = prevRowHTML();
     if (st && st.available) { try { localStorage.removeItem('update-dismissed'); } catch (_) {} showUpdateCard(); }
   };
+  $('#updBeta').onchange = async e => {
+    try {
+      await api('/api/settings', { method: 'PUT', json: { update_beta: e.target.checked } });
+      toast(e.target.checked ? '已开启测试版，正在检查…' : '已关闭测试版，之后只提示正式版');
+      $('#updCheck').click();
+    } catch (err) { toast(err.message); }
+  };
+  $('#settingsPage').addEventListener('click', async e => {
+    if (e.target.id === 'updUnskip') {
+      e.preventDefault();
+      await api('/api/settings', { method: 'PUT', json: { update_skip: '' } }).catch(() => {});
+      $('#updCheck').click();
+    }
+    if (e.target.id === 'updRollback') rollbackUpdate();
+  });
   $('#updAuto').onchange = async e => {
     try { await api('/api/settings', { method: 'PUT', json: { auto_update_check: e.target.checked } }); toast(e.target.checked ? '已开启自动检查更新' : '已关闭自动检查更新'); }
     catch (err) { toast(err.message); }
@@ -2163,7 +2201,7 @@ async function appendNewMessages() {
 }
 
 // ================================================================ UPDATE
-const U = { st: null, autoCheck: true, timer: 0 };
+const U = { st: null, autoCheck: true, timer: 0, mode: 'update' };
 function fmtMB(n) { return (n / 1048576).toFixed(1) + ' MB'; }
 async function loadUpdate(force = false) {
   try {
@@ -2179,15 +2217,34 @@ async function maybeShowUpdate() {
   const st = await loadUpdate();
   if (st && st.available && st.latest && dismissedUpdate() !== st.latest.tag_name) showUpdateCard();
 }
-function showUpdateCard() {
-  const st = U.st; if (!st || !st.latest) return;
+// Release notes as written on the release page, minus GitHub's
+// auto-generated contributor / changelog lines.
+function releaseNotes(s) {
+  return (s || '').split('\n').filter(l => !/^\*\*Full Changelog\*\*|^## (What's Changed|New Contributors)|^\* .+ by @\S+ in https:/.test(l.trim())).join('\n').trim();
+}
+function showUpdateCard(mode) {
+  const st = U.st; if (!st || (!st.latest && mode !== 'rollback')) return;
   let card = $('#updateCard');
   if (!card) { card = document.createElement('div'); card.id = 'updateCard'; card.className = 'update-card'; document.body.appendChild(card); }
-  const l = st.latest;
-  card.innerHTML = `<div class="uc-head">${icon('spark')}<b>发现新版本 ${esc(l.tag_name)}</b><div class="grow"></div>
+  if (mode === 'rollback') {
+    card.innerHTML = `<div class="uc-head">${icon('sync')}<b>回退到 v${esc(st.previous || '')}</b><div class="grow"></div>
+      <button class="btn btn-ghost btn-sm btn-icon" data-u="close" title="关闭">✕</button></div>
+      <div class="uc-sub">当前版本 ${esc(st.current)}</div><div id="ucBody"></div>`;
+    card.onclick = e => {
+      const b = e.target.closest('[data-u]'); if (!b) return;
+      if (b.dataset.u === 'close') card.remove();
+      if (b.dataset.u === 'rollback') rollbackUpdate();
+    };
+    updateProgress({ stage: '准备回退' });
+    return;
+  }
+  const l = st.latest, notes = releaseNotes(l.body);
+  card.innerHTML = `<div class="uc-head">${icon('spark')}<b>发现新版本 ${esc(l.tag_name)}</b>${l.prerelease ? '<span class="tag tag-orange">测试版</span>' : ''}<div class="grow"></div>
       <button class="btn btn-ghost btn-sm btn-icon" data-u="close" title="关闭">✕</button></div>
     <div class="uc-sub">当前版本 ${esc(st.current)}${l.published_at ? ` · 发布于 ${esc(l.published_at.slice(0, 10))}` : ''}
-      · <a href="${esc(l.html_url)}" target="_blank" rel="noopener">更新说明</a></div>
+      · <a href="${esc(l.html_url)}" target="_blank" rel="noopener">在 GitHub 查看</a></div>
+    ${l.prerelease ? '<div class="uc-note">测试版用于抢先验证新功能，可能不够稳定；遇到问题可以在 设置 → 关于 中一键回退。</div>' : ''}
+    <div class="uc-notes md">${notes ? md(notes) : '<span class="muted">这个版本没有填写更新说明</span>'}</div>
     <div id="ucBody">${st.supported
       ? `<div class="uc-actions"><button class="btn btn-sm" data-u="later">稍后提醒</button><button class="btn btn-sm btn-primary" data-u="apply">立即升级</button></div>`
       : `<div class="uc-note">${esc(st.reason || '当前版本不支持自动升级')}</div><div class="uc-actions"><a class="btn btn-sm btn-primary" href="${esc(l.html_url)}" target="_blank" rel="noopener">前往下载</a></div>`}</div>`;
@@ -2202,6 +2259,7 @@ function showUpdateCard() {
 }
 async function applyUpdate() {
   const l = U.st && U.st.latest; if (!l) return;
+  U.mode = 'update';
   if (!confirm(`升级到 ${l.tag_name}？\n\n程序会自动下载新版本、校验并替换，然后重启。重启期间页面会短暂断开，完成后自动刷新。`)) return;
   if (!$('#updateCard')) showUpdateCard();
   try {
@@ -2214,7 +2272,8 @@ function updateProgress(st) {
   const body = $('#ucBody'); if (!body) return;
   if (st.apply_error) {
     body.innerHTML = `<div class="uc-note error">升级失败：${esc(st.apply_error)}</div>
-      <div class="uc-actions"><a class="btn btn-sm" href="${esc((U.st && U.st.latest || {}).html_url || '#')}" target="_blank" rel="noopener">手动下载</a><button class="btn btn-sm btn-primary" data-u="apply">重试</button></div>`;
+      <div class="uc-actions">${U.mode === 'rollback' ? '<button class="btn btn-sm btn-primary" data-u="rollback">重试</button>'
+        : `<a class="btn btn-sm" href="${esc((U.st && U.st.latest || {}).html_url || '#')}" target="_blank" rel="noopener">手动下载</a><button class="btn btn-sm btn-primary" data-u="apply">重试</button>`}</div>`;
     return;
   }
   const pct = st.total ? Math.min(100, Math.round(st.downloaded / st.total * 100)) : 0;
@@ -2240,7 +2299,7 @@ function waitForVersion(target, started) {
   U.timer = setTimeout(async () => {
     try {
       const c = await api('/api/config');
-      if (c.version === target) { toast(`已升级到 ${target}`); setTimeout(() => location.reload(), 600); return; }
+      if (c.version === target) { toast(U.mode === 'rollback' ? `已回退到 v${target}` : `已升级到 ${target}`); setTimeout(() => location.reload(), 600); return; }
     } catch (_) {}
     if (Date.now() - started > 90 * 1000) { updateProgress({ apply_error: '新版本已安装，但等待重启超时。请手动重新启动程序' }); return; }
     waitForVersion(target, started);
