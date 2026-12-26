@@ -510,7 +510,12 @@ function renderContent(m) {
     case 1400: return [miniCard('审批', 'approval', esc(m.text || '审批消息')), true];
     case 1500: return [miniCard('任务', 'todo', esc(m.text || '任务')), true];
     case 1600: return [miniCard('日程', 'calendar', esc(m.text || '日程邀请')), true];
-    case 2900: case 2950: return [miniCard(ct === 2950 ? '小程序' : '互动卡片', 'card', esc(m.text || '卡片消息')), true];
+    case 2900: case 2950: { // a card with a markdown body (家校本…) shows it in full
+      const label = ct === 2950 ? '小程序' : '互动卡片';
+      const lines = (m.text || '').split('\n').map(l => l.replace(/^#{1,6}\s+/, '').replace(/\*\*(.+?)\*\*/g, '$1'));
+      if (lines.length < 2) return [miniCard(label, 'card', esc(m.text || '卡片消息')), true];
+      return [miniCard(label, 'card', `<b>${esc(lines[0])}</b>\n${esc(lines.slice(1).join('\n'))}`, 'mc-full'), true];
+    }
     case 500: return ['📍 ' + esc(m.text || '位置'), false];
     default:
       if (files.length) return [files.map(fileCard).join(''), true];

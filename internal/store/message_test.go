@@ -99,3 +99,40 @@ func TestNoticeFromMessage(t *testing.T) {
 		t.Error("a 日志 card is not a notice")
 	}
 }
+
+func TestParseInteractiveCardMarkdown(t *testing.T) {
+	s := &Snapshot{}
+	// 家校本-style card: the extension is a JSON string holding the markdown.
+	ext, _ := json.Marshal(map[string]any{
+		"interactiveCardLastMessage": "[家校本] 12月25日语文",
+		"markdown":                   "### 12月25日语文\n复习三单元\n完成1、2复习单\n> ###### 王老师 发布于 12-25 17:00",
+		"deadline":                   "2026-12-26 08:00",
+	})
+	raw, _ := json.Marshal(map[string]any{"attachments": []any{map[string]any{"type": 2900, "extension": string(ext)}}})
+	m := s.parseMessage(1, "c", 2, 0, 2900, string(raw), 0, "", "", false)
+	want := "[家校本] 12月25日语文\n### 12月25日语文\n复习三单元\n完成1、2复习单"
+	if m.Text != want {
+		t.Errorf("text = %q, want %q", m.Text, want)
+	}
+	if m.CardData["deadline"] != "2026-12-26 08:00" {
+		t.Errorf("card_data = %v", m.CardData)
+	}
+
+	// Without markdown the summary line is kept as before.
+	ext, _ = json.Marshal(map[string]any{"searchDesc": "投票：周五聚餐"})
+	raw, _ = json.Marshal(map[string]any{"attachments": []any{map[string]any{"extension": string(ext)}}})
+	if m = s.parseMessage(1, "c", 2, 0, 2950, string(raw), 0, "", "", false); m.Text != "投票：周五聚餐" {
+		t.Errorf("no markdown: text = %q", m.Text)
+	}
+
+	// An unknown type falls back to the markdown instead of an empty text.
+	ext, _ = json.Marshal(map[string]any{"title": "作业", "markdown": "背诵古诗"})
+	raw, _ = json.Marshal(map[string]any{"attachments": []any{map[string]any{"extension": string(ext)}}})
+	if m = s.parseMessage(1, "c", 2, 0, 4321, string(raw), 0, "", "", false); m.Text != "背诵古诗" || m.CardData["title"] != "作业" {
+		t.Errorf("unknown type: text = %q, card_data = %v", m.Text, m.CardData)
+	}
+	// Known types do not carry card_data.
+	if m = s.parseMessage(1, "c", 2, 0, CTText, `{"text":"hi"}`, 0, "", "", false); m.CardData != nil {
+		t.Errorf("text message has card_data")
+	}
+}

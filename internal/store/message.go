@@ -80,11 +80,14 @@ type Message struct {
 	Attachments     []Attachment      `json:"attachments"`
 	ImageInfo       *ImageInfo        `json:"image_info,omitempty"`
 	Card            *WorkCard         `json:"card,omitempty"` // work-notification card (日志、公告…)
-	IsMine          bool              `json:"is_mine"`
-	MentionsMe      bool              `json:"mentions_me"`
-	MentionsAll     bool              `json:"mentions_all"`
-	CreatorType     int64             `json:"creator_type"`
-	IsSystem        bool              `json:"is_system"`
+	// CardData is the raw card payload (attachment extension) of interactive
+	// and unrecognised cards, for fields the text does not carry (deadlines…).
+	CardData    map[string]any `json:"card_data,omitempty"`
+	IsMine      bool           `json:"is_mine"`
+	MentionsMe  bool           `json:"mentions_me"`
+	MentionsAll bool           `json:"mentions_all"`
+	CreatorType int64          `json:"creator_type"`
+	IsSystem    bool           `json:"is_system"`
 }
 
 const msgCols = `mid, cid, senderId, createdAt, contentType, content, recallStatus, atIds, attachments, creatorType`
@@ -152,6 +155,9 @@ func (s *Snapshot) parseMessage(mid int64, cid string, sender, created, ct int64
 		text = "[通话记录]"
 	default:
 		text = sqlitex.Str(content["text"])
+		if strings.TrimSpace(text) == "" {
+			text = fallbackText(content)
+		}
 	}
 
 	m := &Message{
@@ -191,6 +197,11 @@ func (s *Snapshot) parseMessage(mid int64, cid string, sender, created, ct int64
 	}
 
 	m.Attachments = parseAttachments(attRaw, content)
+	if _, known := ContentTypeNames[ct]; ct == 2900 || ct == 2950 || !known {
+		if ext := cardExt(content); len(ext) > 0 {
+			m.CardData = ext
+		}
+	}
 	if withImages && (ct == CTImage || strings.Contains(m.Text, "[图片]")) {
 		m.ImageInfo = s.imageInfo(cid, mid, content)
 	}
@@ -242,15 +253,8 @@ func firstAttachmentExt(content map[string]any) map[string]any {
 
 func richText(content map[string]any) string {
 	ext := firstAttachmentExt(content)
-	if md := sqlitex.Str(ext["markdown"]); md != "" {
-		var keep []string
-		for _, line := range strings.Split(md, "\n") {
-			if strings.HasPrefix(line, "> ###### ") || strings.HasPrefix(line, "---") {
-				continue
-			}
-			keep = append(keep, line)
-		}
-		return strings.TrimSpace(strings.Join(keep, "\n"))
+	if md := cleanMarkdown(sqlitex.Str(ext["markdown"])); md != "" {
+		return md
 	}
 	if t := sqlitex.Str(ext["title"]); t != "" {
 		return t
@@ -269,18 +273,73 @@ func quoteText(content map[string]any) string {
 	return sqlitex.Str(content["text"])
 }
 
+// cardExt returns the extension of the first attachment that carries a
+// markdown body, or of the first attachment.
+func cardExt(content map[string]any) map[string]any {
+	atts, _ := content["attachments"].([]any)
+	for _, a := range atts {
+		if ext := asMap(asMap(a)["extension"]); sqlitex.Str(ext["markdown"]) != "" {
+			return ext
+		}
+	}
+	return firstAttachmentExt(content)
+}
+
+// cleanMarkdown drops the footer lines DingTalk adds to card markdown.
+func cleanMarkdown(md string) string {
+	var keep []string
+	for _, line := range strings.Split(md, "\n") {
+		if strings.HasPrefix(line, "> ###### ") || strings.HasPrefix(line, "---") {
+			continue
+		}
+		keep = append(keep, line)
+	}
+	return strings.TrimSpace(strings.Join(keep, "\n"))
+}
+
+// cardText is the card's one-line summary followed by its markdown body,
+// when the card has one (e.g. 家校本 homework: title, then the homework).
 func cardText(content map[string]any) string {
 	ext := firstAttachmentExt(content)
+	title := ""
 	if d := sqlitex.Str(ext["searchDesc"]); d != "" {
-		return d
+		title = d
+	} else if i18n := asMap(ext["LastMessageI18n"]); sqlitex.Str(i18n["zh_CN"]) != "" {
+		title = sqlitex.Str(i18n["zh_CN"])
+	} else if d := sqlitex.Str(ext["interactiveCardLastMessage"]); d != "" {
+		title = d
+	} else {
+		title = sqlitex.Str(ext["title"])
 	}
-	if i18n := asMap(ext["LastMessageI18n"]); sqlitex.Str(i18n["zh_CN"]) != "" {
-		return sqlitex.Str(i18n["zh_CN"])
+	md := cleanMarkdown(sqlitex.Str(cardExt(content)["markdown"]))
+	switch {
+	case md == "":
+		return title
+	case title == "" || strings.Contains(md, title):
+		return md
 	}
-	if d := sqlitex.Str(ext["interactiveCardLastMessage"]); d != "" {
-		return d
+	return title + "\n" + md
+}
+
+// fallbackText finds readable text in a message type we do not know.
+func fallbackText(content map[string]any) string {
+	ext := cardExt(content)
+	if md := cleanMarkdown(sqlitex.Str(ext["markdown"])); md != "" {
+		return md
 	}
-	return sqlitex.Str(ext["title"])
+	title, body := sqlitex.Str(ext["title"]), ""
+	for _, k := range []string{"summary", "desc", "dingContent", "searchDesc"} {
+		if body = sqlitex.Str(ext[k]); body != "" {
+			break
+		}
+	}
+	switch {
+	case title != "" && body != "" && title != body:
+		return title + "\n" + body
+	case title != "":
+		return title
+	}
+	return body
 }
 
 func approvalText(content map[string]any) string {

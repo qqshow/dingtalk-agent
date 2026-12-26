@@ -34,6 +34,7 @@ type exportMsg struct {
 	Attachments     []store.Attachment `json:"attachments"`
 	AtIDs           map[string]string  `json:"at_ids"`
 	ImagePaths      []string           `json:"image_export_paths,omitempty"`
+	CardData        map[string]any     `json:"card_data,omitempty"`
 }
 
 type exportConv struct {
@@ -205,7 +206,7 @@ func (e *Exporter) Export(s *store.Snapshot, uid string, cids []string, since in
 				MessageID: m.ID, SenderID: m.SenderID, SenderName: m.SenderName, ContentType: m.ContentType,
 				ContentTypeName: m.ContentTypeName, Text: m.Text, Content: agentContent(m, imgs),
 				CreatedAt: m.CreatedAt, CreatedAtStr: m.CreatedAtStr, Attachments: m.Attachments,
-				AtIDs: m.AtIDs, ImagePaths: imgs,
+				AtIDs: m.AtIDs, ImagePaths: imgs, CardData: m.CardData,
 			})
 		}
 		ec.MessageCount = len(ec.Messages)
