@@ -38,7 +38,7 @@ func TestParseWorkCard(t *testing.T) {
 		{
 			name: "notice with body",
 			ext: map[string]any{"h_tl": "公告", "b_tl": "关于财务封账的通知", "b_content": "封账时间：12月15日",
-				"author": "航天壹进制", "b_file_count": "2"},
+				"author": "示例科技", "b_file_count": "2"},
 			want:   "【公告】关于财务封账的通知\n封账时间：12月15日",
 			isCard: true,
 		},

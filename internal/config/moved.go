@@ -8,7 +8,7 @@ import (
 
 // DingTalk can move its data to another folder (the storage location in the
 // client settings). It copies the whole data root there, writes the new
-// path into <old root>/redirectAppData.dat (plain text, e.g. "D:\Dingtalkdata\")
+// path into <old root>/redirectAppData.dat (plain text, e.g. "D:\DingTalkCache\")
 // and deletes most of the old root, but the account directory is left behind
 // with a dingtalk.db that simply stops changing. Reading that one shows old
 // chats, so a redirected root is followed and its leftovers are ignored.

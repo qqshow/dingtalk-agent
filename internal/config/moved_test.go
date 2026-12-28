@@ -33,8 +33,8 @@ func setupMoved(t *testing.T) (oldAcct, newAcct string) {
 	t.Setenv("APPDATA", filepath.Join(home, "Roaming"))
 
 	newBase := filepath.Join(t.TempDir(), "Dingtalk data")
-	oldAcct = filepath.Join(base, "6d1a39593362a4786954_v3")
-	newAcct = filepath.Join(newBase, "6d1a39593362a4786954_v3")
+	oldAcct = filepath.Join(base, "a1b2c3d4e5f60718293a_v3")
+	newAcct = filepath.Join(newBase, "a1b2c3d4e5f60718293a_v3")
 	writeDB(t, oldAcct, time.Now().Add(-72*time.Hour))
 	writeDB(t, newAcct, time.Now())
 	redirect := newBase + string(filepath.Separator) // DingTalk writes a trailing separator

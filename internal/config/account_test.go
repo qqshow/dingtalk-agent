@@ -72,12 +72,12 @@ func TestRememberAccountName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := c.RememberAccountName("/x/111_v2", "刘保"); err != nil {
+	if err := c.RememberAccountName("/x/111_v2", "张三"); err != nil {
 		t.Fatal(err)
 	}
 	reloaded, _ := Load(Overrides{DataDir: c.DataDir})
-	if got := reloaded.AccountName("/y/111_v2"); got != "刘保" {
-		t.Errorf("AccountName = %q, want 刘保 (keyed by dir name)", got)
+	if got := reloaded.AccountName("/y/111_v2"); got != "张三" {
+		t.Errorf("AccountName = %q, want 张三 (keyed by dir name)", got)
 	}
 }
 
